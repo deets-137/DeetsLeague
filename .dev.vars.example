@@ -1,0 +1,4 @@
+# Copy to .dev.vars (gitignored) for `npx wrangler dev`.
+# Dev keys come from https://developer.riotgames.com (expire every 24h);
+# production uses the registered Personal App key via `wrangler secret put`.
+RIOT_API_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx

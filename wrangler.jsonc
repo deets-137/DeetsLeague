@@ -1,0 +1,39 @@
+{
+  // DeetsLeague — Riot API proxy + match crawler for deets.solutions/league.
+  // Deploy: npx wrangler deploy   Local dev: npx wrangler dev
+  "name": "deets-league",
+  "main": "src/index.js",
+  "compatibility_date": "2026-07-01",
+
+  // Filled in after `npx wrangler d1 create deets-league`
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "deets-league",
+      "database_id": "888152da-264e-4c6a-9fb3-56554f657735"
+    }
+  ],
+
+  // Filled in after `npx wrangler kv namespace create CACHE`
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "4398c888c60742f29176203ce03248c2" }
+  ],
+
+  // Background crawler: one budgeted slice every 5 minutes.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "vars": {
+    // Comma-separated origins allowed by CORS.
+    "ALLOWED_ORIGINS": "https://deets.solutions,https://www.deets.solutions,http://localhost:8787",
+    // Riot calls the cron run may spend (of the 100/2min key budget).
+    "CRAWL_BUDGET": "40",
+    // Soft cap on tracked players — beyond this, lookups still work but
+    // new players aren't enqueued for backfill.
+    "MAX_TRACKED_PLAYERS": "300"
+  }
+
+  // RIOT_API_KEY is a secret:  npx wrangler secret put RIOT_API_KEY
+  // (local dev reads .dev.vars — see .dev.vars.example)
+
+  ,"routes": [{ "pattern": "api.deets.solutions", "custom_domain": true }]
+}
