@@ -38,7 +38,7 @@ Then uncomment the `routes` line in `wrangler.jsonc` to claim
 
 | Route | Returns |
 |---|---|
-| `GET /player/:name/:tag` | profile + rank + mastery, merged; enqueues new players for backfill |
+| `GET /player/:name/:tag` | profile + rank + mastery, merged; enqueues new players for backfill (subject to `PLAYER_ALLOWLIST`, see Guardrails) |
 | `GET /players` | tracked players (feeds the site's combo box) |
 | `GET /stats/:puuid?queue=&mode=&patch=` | per-champion aggregates from D1, zero Riot calls |
 | `GET /augments/:puuid?champion=` | Arena augment win rate / avg placement |
@@ -57,6 +57,13 @@ cron crawler yields its whole slice when there's been live traffic in the
 last 2 minutes and otherwise spends at most `min(40, room − 10)`. Reads
 degrade to D1-only data when rate-limited. Deploys are free and take
 effect instantly (D1/KV/secrets live outside the worker code).
+
+**Temporary lookup allowlist.** `PLAYER_ALLOWLIST` in `wrangler.jsonc` (a
+comma-separated, case-insensitive list of Riot IDs) gates `/player`: a
+non-listed lookup is refused `403` in the router *before* any Riot call, so
+it enqueues nobody and spends no key budget — a stopgap that caps enrollment
+(the only path that triggers a backfill crawl) while free-tier usage is
+tuned. **Leave the var empty to restore open enrollment.**
 
 Remakes (`is_remake`) are stored but excluded from all aggregates. Arena
 (`CHERRY`) rows carry `placement`/`subteam_id` and a packed `augments` JSON

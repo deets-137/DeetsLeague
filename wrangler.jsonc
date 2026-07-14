@@ -34,7 +34,12 @@
     "CRAWL_BUDGET": "40",
     // Soft cap on tracked players — beyond this, lookups still work but
     // new players aren't enqueued for backfill.
-    "MAX_TRACKED_PLAYERS": "300"
+    "MAX_TRACKED_PLAYERS": "300",
+    // Temporary lookup allowlist (comma-separated Riot IDs, case-insensitive)
+    // while the Cloudflare free-tier strain is sorted out. Non-listed lookups
+    // are refused before any Riot call — no backfill, no key spend. Leave this
+    // EMPTY to restore open enrollment (the default behavior).
+    "PLAYER_ALLOWLIST": "D33TS#NA1,blobbombs#NA1,Bishop217#NA1,Darkhawk67#NA1"
   }
 
   // RIOT_API_KEY is a secret:  npx wrangler secret put RIOT_API_KEY

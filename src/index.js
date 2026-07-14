@@ -145,6 +145,17 @@ async function getMatch(env, matchId, budget, region = "americas") {
 
 // ---------------------------------------------------------------- player --
 
+// Temporary lookup allowlist (PLAYER_ALLOWLIST, comma-separated Riot IDs).
+// Empty/unset = open enrollment. Matched case-insensitively, since Riot ID
+// lookups are. Checked in the router *before* handlePlayer so a refused
+// lookup spends no Riot calls and enqueues nobody.
+function lookupAllowed(env, name, tag) {
+  const raw = (env.PLAYER_ALLOWLIST || "").trim();
+  if (!raw) return true;
+  const rid = `${name}#${tag}`.toLowerCase();
+  return raw.split(",").some((id) => id.trim().toLowerCase() === rid);
+}
+
 async function handlePlayer(env, name, tag, ctx) {
   const now = Date.now();
   let row = await env.DB.prepare(
@@ -415,7 +426,13 @@ export default {
 
     try {
       let body;
-      if (route === "player" && a && b) body = await handlePlayer(env, decodeURIComponent(a), decodeURIComponent(b), ctx);
+      if (route === "player" && a && b) {
+        const name = decodeURIComponent(a), tag = decodeURIComponent(b);
+        if (!lookupAllowed(env, name, tag))
+          return new Response(JSON.stringify({ error: "lookups are limited right now" }),
+            { status: 403, headers });
+        body = await handlePlayer(env, name, tag, ctx);
+      }
       else if (route === "players") {
         const { results } = await env.DB.prepare(
           `SELECT puuid, game_name AS gameName, tag_line AS tagLine,
