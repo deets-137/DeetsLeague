@@ -156,6 +156,30 @@ function lookupAllowed(env, name, tag) {
   return raw.split(",").some((id) => id.trim().toLowerCase() === rid);
 }
 
+// The live header: summoner + ranked entries + top mastery, in parallel.
+async function fetchProfile(env, platform, puuid) {
+  const [summoner, league, mastery] = await Promise.all([
+    riotFetch(env, platform, `/lol/summoner/v4/summoners/by-puuid/${puuid}`),
+    riotFetch(env, platform, `/lol/league/v4/entries/by-puuid/${puuid}`),
+    riotFetch(env, platform,
+      `/lol/champion-mastery/v4/champion-masteries/by-puuid/${puuid}/top?count=10`),
+  ]);
+  return { summoner, league, mastery };
+}
+
+// Re-key a player's persisted rows when their encrypted PUUID changes. Riot's
+// PUUIDs are scoped to the API key, so rotating RIOT_API_KEY re-mints every
+// stored identifier; a by-puuid call with the old one then 400s. players.puuid
+// is the PK; participations.puuid is half its composite PK (+ two indexes).
+// `matches` is keyed by match_id and shared across players, so it's untouched.
+// newPuuid is freshly resolved, so there's no PK collision to guard against.
+async function migratePuuid(env, oldPuuid, newPuuid) {
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE players SET puuid = ? WHERE puuid = ?`).bind(newPuuid, oldPuuid),
+    env.DB.prepare(`UPDATE participations SET puuid = ? WHERE puuid = ?`).bind(newPuuid, oldPuuid),
+  ]);
+}
+
 async function handlePlayer(env, name, tag, ctx) {
   const now = Date.now();
   let row = await env.DB.prepare(
@@ -163,28 +187,61 @@ async function handlePlayer(env, name, tag, ctx) {
   ).bind(name, tag).first();
 
   // Resolve via account-v1 only when unknown or the mutable riot id is stale.
-  let account = row && now - row.riot_id_checked_at < RIOT_ID_RECHECK_MS
-    ? { puuid: row.puuid, gameName: row.game_name, tagLine: row.tag_line }
-    : await riotFetch(env, "americas",
-        `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`);
+  let resolvedFresh = !(row && now - row.riot_id_checked_at < RIOT_ID_RECHECK_MS);
+  let account = resolvedFresh
+    ? await riotFetch(env, "americas",
+        `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`)
+    : { puuid: row.puuid, gameName: row.game_name, tagLine: row.tag_line };
   if (!row) {
     row = await env.DB.prepare(`SELECT * FROM players WHERE puuid = ?`)
       .bind(account.puuid).first(); // known player under a changed name
   }
+  // Re-resolved and the PUUID drifted from what's stored (rotated key) — re-key
+  // the player's rows so persisted history follows the new identifier.
+  if (resolvedFresh && row && account.puuid !== row.puuid) {
+    await migratePuuid(env, row.puuid, account.puuid);
+    row.puuid = account.puuid;
+  }
 
   const platform = row?.platform ?? "na1";
   // Profile snapshot (summoner + league + mastery) — short-TTL KV cache.
-  const profKey = `profile:${account.puuid}`;
-  let profile = await env.CACHE.get(profKey, "json");
+  let profile = await env.CACHE.get(`profile:${account.puuid}`, "json");
   if (!profile) {
-    const [summoner, league, mastery] = await Promise.all([
-      riotFetch(env, platform, `/lol/summoner/v4/summoners/by-puuid/${account.puuid}`),
-      riotFetch(env, platform, `/lol/league/v4/entries/by-puuid/${account.puuid}`),
-      riotFetch(env, platform,
-        `/lol/champion-mastery/v4/champion-masteries/by-puuid/${account.puuid}/top?count=10`),
-    ]);
-    profile = { summoner, league, mastery };
-    ctx.waitUntil(cachePut(env, profKey, JSON.stringify(profile), { expirationTtl: PROFILE_TTL }));
+    try {
+      try {
+        profile = await fetchProfile(env, platform, account.puuid);
+      } catch (e) {
+        // A by-puuid call can 400/401 when the stored PUUID was minted under a
+        // since-rotated key. If we trusted a stored PUUID, re-resolve it under
+        // the current key; on drift, re-key the player's D1 rows so the match
+        // history follows, then retry once.
+        if (!(e instanceof RiotError) || resolvedFresh || !row) throw e;
+        account = await riotFetch(env, "americas",
+          `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`);
+        resolvedFresh = true;
+        if (account.puuid !== row.puuid) {
+          await migratePuuid(env, row.puuid, account.puuid);
+          row.puuid = account.puuid;
+        }
+        profile = await fetchProfile(env, platform, account.puuid); // errors bubble now
+      }
+      ctx.waitUntil(cachePut(env, `profile:${account.puuid}`,
+        JSON.stringify(profile), { expirationTtl: PROFILE_TTL }));
+    } catch (e) {
+      // The live header (rank/mastery/level) needs Riot, but the champion
+      // stats, matches, and augments all serve from D1 with zero Riot calls.
+      // So for a player we already know, a failed profile fetch shouldn't
+      // sink the whole page — degrade to the stored snapshot and let the
+      // D1-backed data render, mirroring how the match top-up degrades.
+      // A brand-new player has no stored row to fall back to, so it bubbles.
+      if (!(e instanceof RiotError) || !row) throw e;
+      profile = {
+        summoner: { profileIconId: row.profile_icon_id, summonerLevel: row.summoner_level },
+        league: [],
+        mastery: [],
+        stale: true,
+      };
+    }
   }
 
   if (!row) {
@@ -460,7 +517,12 @@ export default {
       return new Response(JSON.stringify(body), { headers });
     } catch (e) {
       if (e instanceof RiotError) {
-        const status = e.status === 404 ? 404 : e.status === 429 ? 429 : 502;
+        // Riot 401/403 = the key is expired or invalid (dev keys last 24h) —
+        // a config problem on our end, not a bad request. Surface it as 503 so
+        // the page can say "key needs renewing" instead of a generic gateway
+        // error. Fix: `npx wrangler secret put RIOT_API_KEY`.
+        const status = e.status === 404 ? 404 : e.status === 429 ? 429
+          : (e.status === 401 || e.status === 403) ? 503 : 502;
         return new Response(JSON.stringify({ error: e.message }), { status, headers });
       }
       throw e;

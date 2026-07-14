@@ -39,7 +39,7 @@
     // while the Cloudflare free-tier strain is sorted out. Non-listed lookups
     // are refused before any Riot call — no backfill, no key spend. Leave this
     // EMPTY to restore open enrollment (the default behavior).
-    "PLAYER_ALLOWLIST": "D33TS#NA1,blobbombs#NA1,Bishop217#NA1,Darkhawk67#NA1"
+    "PLAYER_ALLOWLIST": "D33TS#NA1,blobbombs#NA1,Bishop217#NA1,darkhawk67#LOL"
   }
 
   // RIOT_API_KEY is a secret:  npx wrangler secret put RIOT_API_KEY

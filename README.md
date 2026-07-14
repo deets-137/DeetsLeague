@@ -81,8 +81,19 @@ ledger (`rate_buckets`, 10s buckets, live vs cron). Live calls hard-stop
 with a 429 at 95/100 so Riot's limiter is never actually tripped; the
 cron crawler yields its whole slice when there's been live traffic in the
 last 2 minutes and otherwise spends at most `min(40, room − 10)`. Reads
-degrade to D1-only data when rate-limited. Deploys are free and take
-effect instantly (D1/KV/secrets live outside the worker code).
+degrade to D1-only data when rate-limited: a failed profile fetch for a
+known player falls back to the stored snapshot (`stale: true`) so the
+D1-backed stats still render, and a Riot `401`/`403` (a bad/expired key) is
+surfaced as `503` rather than the generic gateway error. Deploys are free
+and take effect instantly (D1/KV/secrets live outside the worker code).
+
+**PUUID re-keying.** Riot's encrypted PUUIDs are scoped to the API key, so
+rotating `RIOT_API_KEY` re-mints every stored puuid and a `by-puuid` call
+with the old one `400`s. On such a failure `handlePlayer` re-resolves the
+riot id via account-v1 under the current key and, if the puuid drifted,
+`migratePuuid()` re-keys the player's rows old→new (`players` PK +
+`participations`; `matches` is shared by `match_id`, untouched) so match
+history follows — a key swap is self-healing on each player's next lookup.
 
 **Temporary lookup allowlist.** `PLAYER_ALLOWLIST` in `wrangler.jsonc` (a
 comma-separated, case-insensitive list of Riot IDs) gates `/player`: a
