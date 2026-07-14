@@ -7,9 +7,10 @@
 //   /stats/:puuid        per-champion aggregates    ?queue=&mode=&patch=
 //   /augments/:puuid     Arena augment aggregates   ?champion=
 //   /matches/:puuid      recent matches: newest 3 topped up live, rest from D1
-//   /match/:id           raw match JSON (KV-first)
+//   /match/:id           raw match JSON (re-fetched live + ingested; not cached)
+//   /scoreboard/:id      full scoreboard from D1 (self-heals old matches once)
 //   /timeline/:id        raw timeline JSON (KV-first, lazy — never crawled)
-//   /budget              Riot calls used in the rolling 2-min window + queue depth
+//   /budget              Riot calls used in the 2-min window, queue depth, KV writes today
 //
 // scheduled(): every 5 min, spend CRAWL_BUDGET Riot calls advancing the
 // neediest player's backfill. All rate-limit accounting lives there + the
@@ -21,10 +22,13 @@ const REGIONAL_OF = { na1: "americas", br1: "americas", la1: "americas", la2: "a
   kr: "asia", jp1: "asia", oc1: "sea" };
 
 const PROFILE_TTL = 600;          // s — rank/mastery snapshot cache
-const RAW_MATCH_TTL = 30 * 86400; // s — raw blobs are re-fetchable forever by id
 const TIMELINE_TTL = 7 * 86400;   // s — huge (Arena ~1.3MB); short-lived cache
+const KV_WRITE_LIMIT = 1000;      // Cloudflare free tier: KV puts/day (UTC reset)
 const RIOT_ID_RECHECK_MS = 7 * 86400 * 1000; // Riot IDs are mutable
-const LIVE_TOPUP_COUNT = 3;       // per design: last 3 matches hydrate live
+const TOPUP_PAGE = 20;            // matchlist page size for the on-visit top-up
+const TOPUP_MAX = 40;             // cap the catch-up: TOPUP_MAX getMatch + pages
+                                  // must stay under the free plan's 50 external
+                                  // subrequests/invocation
 const REMAKE_MAX_S = 300;
 
 class RiotError extends Error {
@@ -67,15 +71,30 @@ async function riotFetch(env, host, path, budget) {
   return res.json();
 }
 
+// ── KV write ledger ───────────────────────────────────────────── --
+// KV bills writes (puts), not reads, at 1,000/day on the free tier. Every
+// put flows through cachePut so /budget can show the day's usage against
+// the cap — the gauge that caught the crawler blowing it on raw blobs.
+function utcDay() { return new Date().toISOString().slice(0, 10); }
+
+async function cachePut(env, key, value, opts) {
+  await env.CACHE.put(key, value, opts);
+  await env.DB.prepare(
+    `INSERT INTO kv_writes (day, n) VALUES (?, 1)
+     ON CONFLICT(day) DO UPDATE SET n = n + 1`
+  ).bind(utcDay()).run();
+}
+
 // ---------------------------------------------------------------- ingest --
 
 function patchOf(gameVersion) { return gameVersion.split(".").slice(0, 2).join("."); }
 
 // One match JSON → matches row + a participation row for every player in it
 // (10 on SR, 18 in trios-era Arena — group size is format-dependent, never
-// assumed) + augment rows when the mode is CHERRY. Also caches
-// the raw blob in KV. Safe to re-run: everything is INSERT OR REPLACE.
-async function ingestMatch(env, match, ctx) {
+// assumed). Arena augments ride each participation row as a JSON array. The
+// normalized rows are all any endpoint serves, so we don't keep the raw blob.
+// Safe to re-run: everything is INSERT OR REPLACE.
+async function ingestMatch(env, match) {
   const info = match.info;
   const isRemake = info.gameDuration < REMAKE_MAX_S ||
     info.participants.some((p) => p.gameEndedInEarlySurrender);
@@ -89,14 +108,18 @@ async function ingestMatch(env, match, ctx) {
   ];
   for (const p of info.participants) {
     const ch = p.challenges ?? {};
+    const augments = info.gameMode === "CHERRY"
+      ? JSON.stringify([1, 2, 3, 4, 5, 6].map((s) => p[`playerAugment${s}`]).filter(Boolean))
+      : null;
     stmts.push(env.DB.prepare(
       `INSERT OR REPLACE INTO participations
-         (match_id, puuid, champion_id, team_position, win, placement, subteam_id,
-          kills, deaths, assists, cs, gold, damage_to_champs, vision_score,
-          largest_multi_kill, kill_participation, gold_per_min, damage_per_min,
-          team_damage_pct, time_played)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).bind(match.metadata.matchId, p.puuid, p.championId, p.teamPosition ?? "",
+         (match_id, puuid, champion_id, riot_id_game_name, team_position, win,
+          placement, subteam_id, kills, deaths, assists, cs, gold, damage_to_champs,
+          vision_score, largest_multi_kill, kill_participation, gold_per_min,
+          damage_per_min, team_damage_pct, time_played, augments)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(match.metadata.matchId, p.puuid, p.championId,
+      p.riotIdGameName || p.summonerName || null, p.teamPosition ?? "",
       p.win ? 1 : 0,
       info.gameMode === "CHERRY" ? p.placement : null,
       info.gameMode === "CHERRY" ? p.playerSubteamId : null,
@@ -106,28 +129,17 @@ async function ingestMatch(env, match, ctx) {
       p.largestMultiKill,
       ch.killParticipation ?? null, ch.goldPerMinute ?? null,
       ch.damagePerMinute ?? null, ch.teamDamagePercentage ?? null,
-      p.timePlayed));
-    if (info.gameMode === "CHERRY") {
-      for (let slot = 1; slot <= 6; slot++) {
-        const aug = p[`playerAugment${slot}`];
-        if (aug) stmts.push(env.DB.prepare(
-          `INSERT OR REPLACE INTO participation_augments (match_id, puuid, slot, augment_id)
-           VALUES (?,?,?,?)`).bind(match.metadata.matchId, p.puuid, slot, aug));
-      }
-    }
+      p.timePlayed, augments));
   }
   await env.DB.batch(stmts);
-  const put = env.CACHE.put(`raw:${match.metadata.matchId}`, JSON.stringify(match),
-    { expirationTtl: RAW_MATCH_TTL });
-  ctx ? ctx.waitUntil(put) : await put;
 }
 
-// Fetch (KV-first) + ingest one match by id. Returns the raw match JSON.
-async function getMatch(env, matchId, budget, ctx, region = "americas") {
-  const cached = await env.CACHE.get(`raw:${matchId}`, "json");
-  if (cached) return cached;
+// Fetch + ingest one match by id. Returns the raw match JSON. The blob is
+// immutable and re-fetchable forever by id, so we don't cache it — callers
+// that want persisted fields read them back from D1.
+async function getMatch(env, matchId, budget, region = "americas") {
   const match = await riotFetch(env, region, `/lol/match/v5/matches/${matchId}`, budget);
-  await ingestMatch(env, match, ctx);
+  await ingestMatch(env, match);
   return match;
 }
 
@@ -161,7 +173,7 @@ async function handlePlayer(env, name, tag, ctx) {
         `/lol/champion-mastery/v4/champion-masteries/by-puuid/${account.puuid}/top?count=10`),
     ]);
     profile = { summoner, league, mastery };
-    ctx.waitUntil(env.CACHE.put(profKey, JSON.stringify(profile), { expirationTtl: PROFILE_TTL }));
+    ctx.waitUntil(cachePut(env, profKey, JSON.stringify(profile), { expirationTtl: PROFILE_TTL }));
   }
 
   if (!row) {
@@ -223,22 +235,25 @@ async function handleStats(env, puuid, params) {
 async function handleAugments(env, puuid, params) {
   const champ = params.get("champion");
   const { results } = await env.DB.prepare(
-    `SELECT a.augment_id AS augmentId, COUNT(*) AS games,
+    `SELECT j.value AS augmentId, COUNT(*) AS games,
             SUM(p.win) AS wins, AVG(p.placement) AS avgPlacement
-     FROM participation_augments a
-     JOIN participations p ON p.match_id = a.match_id AND p.puuid = a.puuid
-     JOIN matches m ON m.match_id = a.match_id
-     WHERE a.puuid = ?1 AND m.is_remake = 0 ${champ ? "AND p.champion_id = ?2" : ""}
-     GROUP BY a.augment_id ORDER BY games DESC`
+     FROM participations p
+     JOIN matches m ON m.match_id = p.match_id
+     JOIN json_each(COALESCE(p.augments, '[]')) j
+     WHERE p.puuid = ?1 AND m.is_remake = 0 ${champ ? "AND p.champion_id = ?2" : ""}
+     GROUP BY j.value ORDER BY games DESC`
   ).bind(...(champ ? [puuid, Number(champ)] : [puuid])).all();
   return results;
 }
 
 // --------------------------------------------------------------- matches --
 
-// Newest LIVE_TOPUP_COUNT match ids are checked live (≤4 Riot calls when all
-// are new); everything else is served from D1 as the crawler fills in.
-async function handleMatches(env, puuid, params, ctx) {
+// On visit, top up everything played since we last saw this player: page the
+// matchlist newest-first and stop at the first already-ingested game (all
+// older ones are known). This is the only steady-state ingest path now — the
+// cron handles first-time backfill only. Bounded by TOPUP_MAX and the live
+// budget (getMatch hard-stops near the key ceiling), then degrades to D1.
+async function handleMatches(env, puuid, params) {
   const count = Math.min(Number(params.get("count") ?? 20), 50);
   const champ = params.get("champion");   // filter rows to one champion (all-time, from D1)
   const player = await env.DB.prepare(`SELECT * FROM players WHERE puuid = ?`).bind(puuid).first();
@@ -246,12 +261,16 @@ async function handleMatches(env, puuid, params, ctx) {
 
   const region = REGIONAL_OF[player.platform] ?? "americas";
   try {
-    const ids = await riotFetch(env, region,
-      `/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=${LIVE_TOPUP_COUNT}`);
-    for (const id of ids) {
-      const known = await env.DB.prepare(
-        `SELECT 1 FROM participations WHERE match_id = ? AND puuid = ?`).bind(id, puuid).first();
-      if (!known) await getMatch(env, id, null, ctx, region);
+    topup: for (let start = 0; start < TOPUP_MAX; start += TOPUP_PAGE) {
+      const ids = await riotFetch(env, region,
+        `/lol/match/v5/matches/by-puuid/${puuid}/ids?start=${start}&count=${TOPUP_PAGE}`);
+      if (!ids.length) break;
+      for (const id of ids) {
+        const known = await env.DB.prepare(
+          `SELECT 1 FROM participations WHERE match_id = ? AND puuid = ?`).bind(id, puuid).first();
+        if (known) break topup;            // caught up — everything older is ingested
+        await getMatch(env, id, null, region);
+      }
     }
   } catch (e) {
     if (!(e instanceof RiotError)) throw e; // rate-limited top-up degrades to D1-only
@@ -276,19 +295,44 @@ async function handleTimeline(env, matchId, ctx) {
   const cached = await env.CACHE.get(key, "json");
   if (cached) return cached;
   const tl = await riotFetch(env, "americas", `/lol/match/v5/matches/${matchId}/timeline`);
-  ctx.waitUntil(env.CACHE.put(key, JSON.stringify(tl), { expirationTtl: TIMELINE_TTL }));
+  ctx.waitUntil(cachePut(env, key, JSON.stringify(tl), { expirationTtl: TIMELINE_TTL }));
   return tl;
+}
+
+// Full scoreboard for one match, served from D1 — no Riot call. Self-heals
+// matches ingested before riot_id_game_name existed: if any name is missing
+// (or the match isn't stored), re-fetch + re-ingest once so the next open is
+// a pure D1 read. augments ride each row for the client if it wants them.
+async function scoreboardRows(env, matchId) {
+  const { results } = await env.DB.prepare(
+    `SELECT p.champion_id AS championId, p.riot_id_game_name AS name,
+            p.damage_to_champs AS damage, p.kills, p.deaths, p.assists,
+            p.win, p.placement, p.subteam_id AS subteamId,
+            p.augments, m.game_mode AS gameMode
+     FROM participations p JOIN matches m ON m.match_id = p.match_id
+     WHERE p.match_id = ? ORDER BY p.subteam_id, p.placement, p.win DESC`
+  ).bind(matchId).all();
+  return results;
+}
+
+async function handleScoreboard(env, matchId) {
+  let rows = await scoreboardRows(env, matchId);
+  if (!rows.length || rows.some((r) => r.name == null)) {
+    await getMatch(env, matchId, null);      // re-fetch + ingest (now writes names)
+    rows = await scoreboardRows(env, matchId);
+  }
+  return { gameMode: rows[0]?.gameMode ?? null, participants: rows };
 }
 
 // --------------------------------------------------------------- crawler --
 
-// One budgeted slice: pick the neediest player, page their matchlist
-// backwards from backfill_cursor, ingest unknown matches, advance the
-// cursor. Resumable by construction — known ids are skipped, a dead run
-// re-fetches nothing already in D1. Matchlist discovery caps at ~1000
-// recent games; when it runs dry we mark crawl_complete and from then on
-// only top up new games.
-async function crawl(env, ctx) {
+// One budgeted slice of first-time backfill: pick the neediest player still
+// in the queue, page their matchlist backwards from backfill_cursor, ingest
+// unknown matches, advance the cursor. Resumable by construction — known ids
+// are skipped, a dead run re-fetches nothing already in D1. Discovery caps at
+// ~1000 recent games; when the list runs dry the player flips to 'live' and
+// the cron ignores them — new games thereafter ride the on-visit top-up.
+async function crawl(env) {
   // Lowest-priority tenant of the key: yield the whole slice if someone
   // is actively browsing, and only spend what the 2-min window has left.
   const { used, live } = await ledgerUsed(env);
@@ -299,11 +343,10 @@ async function crawl(env, ctx) {
     .bind(bucketNow() - 60).run();                   // ledger stays tiny
   const budget = { left: room, take() { return this.left-- > 0; } };
   const player = await env.DB.prepare(
-    `SELECT * FROM players WHERE status IN ('queued','backfilling','live')
-     ORDER BY CASE status WHEN 'queued' THEN 0 WHEN 'backfilling' THEN 1 ELSE 2 END,
-              added_at LIMIT 1`
+    `SELECT * FROM players WHERE status IN ('queued','backfilling')
+     ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, added_at LIMIT 1`
   ).first();
-  if (!player) return;
+  if (!player) return;                               // nothing queued — the slice no-ops
 
   const region = REGIONAL_OF[player.platform] ?? "americas";
   const puuid = player.puuid;
@@ -312,48 +355,33 @@ async function crawl(env, ctx) {
   let newest = player.newest_crawled;
 
   try {
-    if (!player.crawl_complete) {
-      if (player.status === "queued") {
-        await env.DB.prepare(`UPDATE players SET status = 'backfilling' WHERE puuid = ?`)
-          .bind(puuid).run();
-      }
-      while (budget.left > 1) {
-        // endTime is epoch SECONDS; matchlist pages newest-first.
-        const endTime = cursor ? `&endTime=${Math.floor(cursor / 1000)}` : "";
-        const ids = await riotFetch(env, region,
-          `/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=100${endTime}`, budget);
-        if (ids.length === 0) {
-          await env.DB.prepare(
-            `UPDATE players SET crawl_complete = 1, status = 'live' WHERE puuid = ?`
-          ).bind(puuid).run();
-          break;
-        }
-        let oldest = cursor;
-        for (const id of ids) {
-          const known = await env.DB.prepare(`SELECT game_creation FROM matches WHERE match_id = ?`)
-            .bind(id).first();
-          const creation = known
-            ? known.game_creation
-            : (await getMatch(env, id, budget, ctx, region)).info.gameCreation;
-          if (!known) crawled++;
-          if (newest == null || creation > newest) newest = creation;
-          if (oldest == null || creation < oldest) oldest = creation;
-        }
-        cursor = oldest;
-      }
-    } else {
-      // Steady state: pick up games played since the last crawl.
-      const startTime = newest ? `&startTime=${Math.floor(newest / 1000) + 1}` : "";
+    if (player.status === "queued") {
+      await env.DB.prepare(`UPDATE players SET status = 'backfilling' WHERE puuid = ?`)
+        .bind(puuid).run();
+    }
+    while (budget.left > 1) {
+      // endTime is epoch SECONDS; matchlist pages newest-first.
+      const endTime = cursor ? `&endTime=${Math.floor(cursor / 1000)}` : "";
       const ids = await riotFetch(env, region,
-        `/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=100${startTime}`, budget);
-      for (const id of ids) {
-        const known = await env.DB.prepare(`SELECT 1 FROM matches WHERE match_id = ?`)
-          .bind(id).first();
-        if (known) continue;
-        const m = await getMatch(env, id, budget, ctx, region);
-        crawled++;
-        if (m.info.gameCreation > (newest ?? 0)) newest = m.info.gameCreation;
+        `/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=100${endTime}`, budget);
+      if (ids.length === 0) {
+        await env.DB.prepare(
+          `UPDATE players SET crawl_complete = 1, status = 'live' WHERE puuid = ?`
+        ).bind(puuid).run();
+        break;
       }
+      let oldest = cursor;
+      for (const id of ids) {
+        const known = await env.DB.prepare(`SELECT game_creation FROM matches WHERE match_id = ?`)
+          .bind(id).first();
+        const creation = known
+          ? known.game_creation
+          : (await getMatch(env, id, budget, region)).info.gameCreation;
+        if (!known) crawled++;
+        if (newest == null || creation > newest) newest = creation;
+        if (oldest == null || creation < oldest) oldest = creation;
+      }
+      cursor = oldest;
     }
   } catch (e) {
     if (!(e instanceof RiotError)) throw e; // 429/5xx: bank progress, next run resumes
@@ -400,12 +428,16 @@ export default {
         const u = await ledgerUsed(env);
         const q = await env.DB.prepare(
           `SELECT COUNT(*) AS n FROM players WHERE status IN ('queued','backfilling')`).first();
-        body = { used: u.used, live: u.live, limit: RIOT_LIMIT, backfilling: q.n };
+        const kv = await env.DB.prepare(`SELECT n FROM kv_writes WHERE day = ?`)
+          .bind(utcDay()).first();
+        body = { used: u.used, live: u.live, limit: RIOT_LIMIT, backfilling: q.n,
+                 kvWrites: kv?.n ?? 0, kvWriteLimit: KV_WRITE_LIMIT };
       }
       else if (route === "stats" && a) body = await handleStats(env, a, url.searchParams);
       else if (route === "augments" && a) body = await handleAugments(env, a, url.searchParams);
-      else if (route === "matches" && a) body = await handleMatches(env, a, url.searchParams, ctx);
-      else if (route === "match" && a) body = await getMatch(env, a, null, ctx);
+      else if (route === "matches" && a) body = await handleMatches(env, a, url.searchParams);
+      else if (route === "match" && a) body = await getMatch(env, a, null);
+      else if (route === "scoreboard" && a) body = await handleScoreboard(env, a);
       else if (route === "timeline" && a) body = await handleTimeline(env, a, ctx);
       else return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers });
       return new Response(JSON.stringify(body), { headers });
@@ -419,6 +451,6 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(crawl(env, ctx));
+    ctx.waitUntil(crawl(env));
   },
 };

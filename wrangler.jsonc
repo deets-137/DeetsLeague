@@ -19,13 +19,18 @@
     { "binding": "CACHE", "id": "4398c888c60742f29176203ce03248c2" }
   ],
 
-  // Background crawler: one budgeted slice every 5 minutes.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Background crawler: one budgeted slice every 30 minutes. The slice
+  // no-ops unless someone is mid-backfill (status queued/backfilling), so
+  // an idle site spends nothing; steady-state new games are picked up on
+  // visit by handleMatches. New games between visits ride the next lookup.
+  "triggers": { "crons": ["*/30 * * * *"] },
 
   "vars": {
     // Comma-separated origins allowed by CORS.
     "ALLOWED_ORIGINS": "https://deets.solutions,https://www.deets.solutions,http://localhost:8787",
-    // Riot calls the cron run may spend (of the 100/2min key budget).
+    // Riot calls the cron run may spend (of the 100/2min key budget). Also
+    // bounded by the free plan's 50-external-subrequest/invocation limit —
+    // keep this under ~48 or the crawler throws "Too many subrequests".
     "CRAWL_BUDGET": "40",
     // Soft cap on tracked players — beyond this, lookups still work but
     // new players aren't enqueued for backfill.

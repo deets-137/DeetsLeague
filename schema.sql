@@ -34,11 +34,17 @@ CREATE TABLE IF NOT EXISTS matches (
 );
 CREATE INDEX IF NOT EXISTS idx_matches_creation ON matches (game_creation);
 
--- The workhorse: one row per participant per ingested match (all 10/16).
+-- The workhorse: one row per participant per ingested match (all 10/16/18).
+-- Storing every participant (not just tracked ones) is what lets the
+-- scoreboard render straight from D1 and lets a newly-added friend's shared
+-- games light up with no re-fetch. Arena augments are packed into the
+-- `augments` JSON array on this row (not a side table) — folding them into a
+-- row we already write drops ~80 extra rows per Arena match.
 CREATE TABLE IF NOT EXISTS participations (
   match_id           TEXT NOT NULL,
   puuid              TEXT NOT NULL,
   champion_id        INTEGER NOT NULL,
+  riot_id_game_name  TEXT,                     -- display name, for the D1 scoreboard
   team_position      TEXT,                     -- reliable on SR; '' in Arena
   win                INTEGER NOT NULL,         -- Arena: top-4 placement = 1
   placement          INTEGER,                  -- Arena only (1..teams), else NULL
@@ -56,6 +62,7 @@ CREATE TABLE IF NOT EXISTS participations (
   damage_per_min     REAL,
   team_damage_pct    REAL,
   time_played        INTEGER NOT NULL,
+  augments           TEXT,                     -- Arena only: JSON array of augment ids
   PRIMARY KEY (match_id, puuid)
 );
 CREATE INDEX IF NOT EXISTS idx_part_puuid ON participations (puuid);
@@ -71,12 +78,15 @@ CREATE TABLE IF NOT EXISTS rate_buckets (
   cron   INTEGER NOT NULL DEFAULT 0
 );
 
--- Arena only: one row per augment picked (playerAugment1..6, 0 slots skipped).
-CREATE TABLE IF NOT EXISTS participation_augments (
-  match_id   TEXT NOT NULL,
-  puuid      TEXT NOT NULL,
-  slot       INTEGER NOT NULL,                 -- 1..6
-  augment_id INTEGER NOT NULL,                 -- names/icons via Community Dragon
-  PRIMARY KEY (match_id, puuid, slot)
+-- (Arena augments used to live in their own `participation_augments` table —
+-- one row per pick, ~80 per Arena match. They're now packed into
+-- participations.augments, so that table is gone.)
+
+-- KV write ledger: one row per UTC day. KV bills writes (puts), not reads,
+-- at 1,000/day on the free tier; every put goes through cachePut, which bumps
+-- today's row, and /budget reports it so we can see how close we are to the
+-- cap. ~365 rows/year — no pruning needed.
+CREATE TABLE IF NOT EXISTS kv_writes (
+  day TEXT PRIMARY KEY,                          -- 'YYYY-MM-DD' UTC
+  n   INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_aug_puuid ON participation_augments (puuid, augment_id);

@@ -6,9 +6,9 @@ Cloudflare Worker behind the League tab on [deets.solutions](https://deets.solut
 [DeetsSolutions/docs/league.md](../DeetsSolutions/docs/league.md).
 
 It proxies the Riot API (the key never reaches the browser), stores trimmed
-match rows in D1, caches raw blobs in KV, and a cron trigger slowly
-backfills each looked-up player's match history (~1,000 games deep) within
-the key's 100-requests-per-2-minutes budget.
+match rows in D1, caches profile snapshots and timelines in KV, and a cron
+trigger slowly backfills each looked-up player's match history (~1,000 games
+deep) within the key's 100-requests-per-2-minutes budget.
 
 ## Local dev
 
@@ -42,10 +42,11 @@ Then uncomment the `routes` line in `wrangler.jsonc` to claim
 | `GET /players` | tracked players (feeds the site's combo box) |
 | `GET /stats/:puuid?queue=&mode=&patch=` | per-champion aggregates from D1, zero Riot calls |
 | `GET /augments/:puuid?champion=` | Arena augment win rate / avg placement |
-| `GET /matches/:puuid?count=&champion=` | matches from D1 (all-time when champion-filtered); newest 3 topped up live |
-| `GET /match/:id` | raw match JSON (KV, 30d TTL) |
+| `GET /matches/:puuid?count=&champion=` | matches from D1 (all-time when champion-filtered); on visit, tops up everything since the last visit |
+| `GET /match/:id` | raw match JSON, re-fetched live from Riot + ingested to D1 (not cached; debug/self-heal path) |
+| `GET /scoreboard/:id` | full scoreboard from D1, no Riot call (self-heals pre-name matches once) |
 | `GET /timeline/:id` | raw timeline JSON (KV, 7d TTL, fetched lazily) |
-| `GET /budget` | Riot calls used in the rolling 2-min window + backfill queue depth |
+| `GET /budget` | Riot calls used in the rolling 2-min window, backfill queue depth, KV writes today |
 
 ## Guardrails
 
@@ -58,9 +59,10 @@ degrade to D1-only data when rate-limited. Deploys are free and take
 effect instantly (D1/KV/secrets live outside the worker code).
 
 Remakes (`is_remake`) are stored but excluded from all aggregates. Arena
-(`CHERRY`) rows carry `placement`/`subteam_id` and per-pick augment rows;
-augment names/art come from Community Dragon in the browser, champion/item
-art from Data Dragon — the worker serves no art.
+(`CHERRY`) rows carry `placement`/`subteam_id` and a packed `augments` JSON
+array (queried with `json_each`); augment names/art come from Community
+Dragon in the browser, champion/item art from Data Dragon — the worker
+serves no art.
 
 ## Debugging
 
