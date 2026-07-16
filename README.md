@@ -10,6 +10,14 @@ match rows in D1, caches profile snapshots and timelines in KV, and a cron
 trigger slowly backfills each looked-up player's match history (~1,000 games
 deep) within the key's 100-requests-per-2-minutes budget.
 
+```
+browser (deets.solutions League tab)
+  └─ worker (api.deets.solutions) ──────── Riot API  (key server-side; every call ledgered)
+       ├─ D1  players / matches / participations + rate & KV-write ledgers (all aggregates)
+       └─ KV  profile snapshots (10 min TTL) and timelines (7 d TTL)
+cron (every 5 min) ─ same worker, spends leftover budget on backfill
+```
+
 ## Local dev
 
 ```
@@ -48,6 +56,24 @@ Then uncomment the `routes` line in `wrangler.jsonc` to claim
 | `GET /timeline/:id` | raw timeline JSON (KV, 7d TTL, fetched lazily) |
 | `GET /budget` | Riot calls used in the rolling 2-min window, backfill queue depth, KV writes today |
 
+`/player` merges the identity row with the cached profile snapshot; `summoner`,
+`league`, and `mastery` are raw Riot responses (summoner-v4, league-v4,
+champion-mastery-v4 top 10) passed through unmodified:
+
+```jsonc
+// GET /player/D33TS/NA1
+{
+  "puuid": "…",
+  "gameName": "D33TS",
+  "tagLine": "NA1",
+  "platform": "na1",
+  "summoner": { "profileIconId": 4568, "summonerLevel": 312, /* … raw summoner-v4 */ },
+  "league":   [ /* raw league-v4 entries, one per ranked queue */ ],
+  "mastery":  [ /* raw champion-mastery-v4, top 10 champions */ ],
+  "crawl":    { "status": "queued", "matchesCrawled": 0, "complete": false }
+}
+```
+
 ## Guardrails
 
 Every Riot call goes through `riotFetch`, which records into a D1 call
@@ -76,3 +102,7 @@ serves no art.
 The [Cloudflare MCP connector](https://developers.cloudflare.com/agent-setup)
 gives coding agents direct D1 query / KV / worker-config access to the live
 deployment — faster than inspecting through the worker's public routes.
+
+## License
+
+[MIT](LICENSE).
