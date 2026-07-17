@@ -244,6 +244,17 @@ async function handlePlayer(env, name, tag, ctx) {
     }
   }
 
+  // Persist the ranked snapshot alongside the profile fields we already
+  // write, so /players can serve rank with zero Riot calls (the home page
+  // reads it there). Trimmed to what the UIs render. A degraded (stale)
+  // profile has no league data — bind null and let COALESCE keep the last
+  // good snapshot instead of clobbering it.
+  const rankJson = profile.stale ? null : JSON.stringify(
+    (profile.league || []).map((e) => ({
+      queueType: e.queueType, tier: e.tier, rank: e.rank,
+      leaguePoints: e.leaguePoints, wins: e.wins, losses: e.losses,
+    })));
+
   if (!row) {
     // Open enrollment: new lookups auto-queue for backfill, up to a soft cap
     // that protects the key budget, not the viewers.
@@ -251,18 +262,22 @@ async function handlePlayer(env, name, tag, ctx) {
     const status = n < Number(env.MAX_TRACKED_PLAYERS) ? "queued" : "lookup_only";
     await env.DB.prepare(
       `INSERT INTO players (puuid, game_name, tag_line, platform, profile_icon_id,
-         summoner_level, status, added_at, riot_id_checked_at, last_lookup_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`
+         summoner_level, status, added_at, riot_id_checked_at, last_lookup_at,
+         rank_json, rank_updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
     ).bind(account.puuid, account.gameName, account.tagLine, platform,
       profile.summoner.profileIconId, profile.summoner.summonerLevel,
-      status, now, now, now).run();
+      status, now, now, now, rankJson, rankJson ? now : null).run();
     row = { status, matches_crawled: 0, crawl_complete: 0 };
   } else {
     await env.DB.prepare(
       `UPDATE players SET game_name = ?, tag_line = ?, profile_icon_id = ?,
-         summoner_level = ?, riot_id_checked_at = ?, last_lookup_at = ? WHERE puuid = ?`
+         summoner_level = ?, riot_id_checked_at = ?, last_lookup_at = ?,
+         rank_json = COALESCE(?, rank_json),
+         rank_updated_at = COALESCE(?, rank_updated_at) WHERE puuid = ?`
     ).bind(account.gameName, account.tagLine, profile.summoner.profileIconId,
-      profile.summoner.summonerLevel, now, now, account.puuid).run();
+      profile.summoner.summonerLevel, now, now, rankJson,
+      rankJson ? now : null, account.puuid).run();
   }
 
   return {
@@ -494,9 +509,13 @@ export default {
         const { results } = await env.DB.prepare(
           `SELECT puuid, game_name AS gameName, tag_line AS tagLine,
                   profile_icon_id AS profileIconId, summoner_level AS summonerLevel,
-                  status, matches_crawled AS matchesCrawled, crawl_complete AS complete
+                  status, matches_crawled AS matchesCrawled, crawl_complete AS complete,
+                  rank_json, rank_updated_at AS rankUpdatedAt
            FROM players ORDER BY last_lookup_at DESC`).all();
-        body = results;
+        // rank: the last snapshot handlePlayer persisted — served from D1,
+        // zero Riot calls, so cheap pages (the home card) can show rank.
+        body = results.map(({ rank_json, ...r }) =>
+          ({ ...r, rank: rank_json ? JSON.parse(rank_json) : [] }));
       }
       else if (route === "budget") {
         const u = await ledgerUsed(env);

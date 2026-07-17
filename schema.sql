@@ -17,8 +17,15 @@ CREATE TABLE IF NOT EXISTS players (
   crawl_complete     INTEGER NOT NULL DEFAULT 0,
   added_at           INTEGER NOT NULL,
   riot_id_checked_at INTEGER NOT NULL,
-  last_lookup_at     INTEGER
+  last_lookup_at     INTEGER,
+  rank_json          TEXT,                     -- last seen ranked entries (trimmed
+                                               -- league-v4), refreshed per profile fetch
+                                               -- so /players serves rank with zero Riot calls
+  rank_updated_at    INTEGER                   -- epoch ms of that rank snapshot
 );
+-- Migration for databases created before rank_json existed:
+--   ALTER TABLE players ADD COLUMN rank_json TEXT;
+--   ALTER TABLE players ADD COLUMN rank_updated_at INTEGER;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_players_riot_id
   ON players (game_name COLLATE NOCASE, tag_line COLLATE NOCASE);
 

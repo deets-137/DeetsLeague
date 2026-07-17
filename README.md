@@ -47,7 +47,7 @@ Then uncomment the `routes` line in `wrangler.jsonc` to claim
 | Route | Returns |
 |---|---|
 | `GET /player/:name/:tag` | profile + rank + mastery, merged; enqueues new players for backfill (subject to `PLAYER_ALLOWLIST`, see Guardrails) |
-| `GET /players` | tracked players (feeds the site's combo box) |
+| `GET /players` | tracked players (feeds the site's combo box + the home card), incl. each player's last-seen rank snapshot — all from D1, zero Riot calls |
 | `GET /stats/:puuid?queue=&mode=&patch=` | per-champion aggregates from D1, zero Riot calls |
 | `GET /augments/:puuid?champion=` | Arena augment win rate / avg placement |
 | `GET /matches/:puuid?count=&champion=` | matches from D1 (all-time when champion-filtered); on visit, tops up everything since the last visit |
