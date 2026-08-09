@@ -1,5 +1,7 @@
 # DeetsLeague
 
+**Status:** live at `api.deets.solutions` · **Platform:** Cloudflare Worker + D1 + KV
+
 Cloudflare Worker behind the League tab on [deets.solutions](https://deets.solutions)
 — sibling to [DeetsSolutions](../DeetsSolutions) (the site) and
 [DeetsOTD](../DeetsOTD) (the journal generators). Design doc:
@@ -15,7 +17,7 @@ browser (deets.solutions League tab)
   └─ worker (api.deets.solutions) ──────── Riot API  (key server-side; every call ledgered)
        ├─ D1  players / matches / participations + rate & KV-write ledgers (all aggregates)
        └─ KV  profile snapshots (10 min TTL) and timelines (7 d TTL)
-cron (every 5 min) ─ same worker, spends leftover budget on backfill
+cron (every 30 min) ─ same worker, spends leftover budget on backfill
 ```
 
 ## Local dev
