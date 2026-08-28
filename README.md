@@ -3,9 +3,9 @@
 **Status:** live at `api.deets.solutions` · **Platform:** Cloudflare Worker + D1 + KV
 
 Cloudflare Worker behind the League tab on [deets.solutions](https://deets.solutions)
-— sibling to [DeetsSolutions](../DeetsSolutions) (the site) and
-[DeetsOTD](../DeetsOTD) (the journal generators). Design doc:
-[DeetsSolutions/docs/league.md](../DeetsSolutions/docs/league.md).
+— sibling to [DeetsSolutions](https://github.com/deets-137/DeetsSolutions) (the site) and
+[DeetsOTD](https://github.com/deets-137/DeetsOTD) (the journal generators). Design doc:
+[DeetsSolutions/docs/league.md](https://github.com/deets-137/DeetsSolutions/blob/master/docs/league.md).
 
 It proxies the Riot API (the key never reaches the browser), stores trimmed
 match rows in D1, caches profile snapshots and timelines in KV, and a cron
