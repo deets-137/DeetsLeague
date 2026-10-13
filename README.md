@@ -20,6 +20,11 @@ browser (deets.solutions League tab)
 cron (every 30 min) ─ same worker, spends leftover budget on backfill
 ```
 
+[`tracker/`](tracker/README.md) is a separate, local-only project in this
+repo: a desktop recorder and analyzer that works out which of your ability
+casts landed, from your key presses and the game's audio. It doesn't deploy
+with the worker, and the worker doesn't depend on it.
+
 ## Local dev
 
 ```

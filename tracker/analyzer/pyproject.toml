@@ -1,0 +1,18 @@
+[project]
+name = "deets-tracker"
+version = "0.1.0"
+description = "Post-game analyzer for DeetsLeague tracker sessions: which ability presses cast, and which casts landed."
+requires-python = ">=3.11"
+# numpy + scipy only. Features and matching are hand-rolled (features.py,
+# detect.py) so there is no librosa / torch until a classifier earns it.
+dependencies = ["numpy>=1.26", "scipy>=1.11"]
+
+[project.scripts]
+deets-tracker = "deets_tracker.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["deets_tracker"]

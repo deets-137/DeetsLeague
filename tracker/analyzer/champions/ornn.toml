@@ -1,0 +1,60 @@
+# Ornn. EVERY NUMBER HERE IS A STARTING GUESS — calibrate in Practice Tool
+# (tracker/PLAN.md, Phase 1) before trusting a result.
+#
+# Templates live in templates/ornn/ and are cut from your own recordings with
+# `python -m deets_tracker clip`. They are gitignored: they are Riot's audio.
+# A missing template is not an error. No cast template = every press counts
+# as a cast (unverified); no hit template = the result is "unknown".
+#
+# Windows are milliseconds. cast_window_ms is measured from the key press;
+# hit_window_ms is measured from the detected cast sound. Both bound where a
+# sound's ONSET may fall, not how long it plays.
+
+champion = "Ornn"
+cast_threshold = 0.6
+hit_threshold = 0.55
+
+# Volcanic Rupture: a fissure along the ground, then a pillar. The skillshot.
+# Open question: does hitting a minion sound like hitting a champion?
+[[ability]]
+name = "Q"
+key = "Q"
+cast_templates = ["q_cast.wav"]
+cast_window_ms = [0, 300]
+hit_templates = ["q_hit_champion.wav"]
+hit_window_ms = [80, 800]
+
+# Searing Charge: the dash. Hitting terrain or a pillar makes its own
+# shockwave sound, which must not count as a champion hit.
+[[ability]]
+name = "E"
+key = "E"
+cast_templates = ["e_cast.wav"]
+cast_window_ms = [0, 300]
+hit_templates = ["e_hit_champion.wav"]
+hit_window_ms = [50, 700]
+
+# Call of the Forge God, first cast: the elemental walks in toward Ornn and
+# knocks up whoever it passes through. It travels a long way, so a wide window.
+[[ability]]
+name = "R1"
+key = "R"
+cast_templates = ["r1_cast.wav"]
+cast_window_ms = [0, 400]
+hit_templates = ["r1_hit_champion.wav"]
+hit_window_ms = [200, 3500]
+
+# Second cast: Ornn headbutts the elemental back out. An R press within
+# recast_window_ms of a confirmed R1 is R2.
+[[ability]]
+name = "R2"
+key = "R"
+recast_of = "R1"
+recast_window_ms = [300, 4500]
+cast_templates = ["r2_cast.wav"]
+cast_window_ms = [0, 400]
+hit_templates = ["r2_hit_champion.wav"]
+hit_window_ms = [100, 1500]
+
+# W (Bellows Breath) is not tracked: a short-range cone that almost always
+# connects. Its Brittle proc (the clang) is a later idea — see PLAN.md.

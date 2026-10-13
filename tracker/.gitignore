@@ -1,0 +1,10 @@
+recorder/node_modules
+recorder/dist
+recorder/src-tauri/target
+recorder/src-tauri/gen/schemas
+recorder/src-tauri/.tauri.dev.gen.json
+installers
+__pycache__/
+*.egg-info/
+# Template clips are Riot's audio, cut from your own recordings. Never commit them.
+analyzer/templates/**/*.wav

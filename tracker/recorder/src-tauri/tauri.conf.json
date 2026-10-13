@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DeetsLeague Tracker",
+  "mainBinaryName": "DeetsLeagueTracker",
+  "version": "0.1.0",
+  "identifier": "com.deetsleague.tracker",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "DeetsLeague Tracker",
+        "width": 340,
+        "height": 460,
+        "resizable": false,
+        "decorations": false,
+        "visible": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Aditya Sundaram",
+    "copyright": "© 2026 Aditya Sundaram",
+    "category": "Utility",
+    "shortDescription": "Records League inputs and game audio for hit/miss analysis.",
+    "longDescription": "A tray recorder for Windows 11: while League's game process runs it logs ability key presses and League's own audio on one clock, for a post-game analyzer that works out which abilities landed.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

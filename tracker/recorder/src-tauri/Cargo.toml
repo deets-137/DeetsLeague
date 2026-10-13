@@ -1,0 +1,41 @@
+[package]
+name = "deetsleague-tracker"
+version = "0.1.0"
+description = "Records your League inputs and League's own audio, on one clock, for post-game hit/miss analysis."
+authors = ["Aditya Sundaram"]
+edition = "2021"
+
+[lib]
+# The `_lib` suffix keeps the lib name unique against the bin name on Windows
+# (same reason as DeetsMusic; see rust-lang/cargo#8519).
+name = "deetsleague_tracker_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Win32 only: the low-level input hooks, per-process WASAPI loopback, the
+# process list and the performance counter. 0.61 is what Tauri already pulls
+# in, so this adds no second copy. No anti-cheat-adjacent APIs: nothing here
+# opens, reads or injects into the game process.
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# `#[implement]` (the audio activation callback) expands to `::windows_core`
+# paths, so the crate has to be named directly. Same version `windows` uses.
+windows-core = "0.61"
