@@ -1,5 +1,5 @@
 # Ornn. EVERY NUMBER HERE IS A STARTING GUESS — calibrate in Practice Tool
-# (tracker/PLAN.md, Phase 1) before trusting a result.
+# (tracker/docs/ops/DESK-TESTS.md T4) before trusting a result.
 #
 # Templates live in templates/ornn/ and are cut from your own recordings with
 # `python -m deets_tracker clip`. They are gitignored: they are Riot's audio.
@@ -57,4 +57,4 @@ hit_templates = ["r2_hit_champion.wav"]
 hit_window_ms = [100, 1500]
 
 # W (Bellows Breath) is not tracked: a short-range cone that almost always
-# connects. Its Brittle proc (the clang) is a later idea — see PLAN.md.
+# connects. Its Brittle proc (the clang) is a later idea — see docs/features/ORNN.md §3.

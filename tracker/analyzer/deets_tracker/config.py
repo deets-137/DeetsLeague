@@ -251,7 +251,7 @@ def new_config(display: str) -> str:
     """A fresh config: Q W E R with placeholder windows."""
     out = [
         f"# {display}. EVERY NUMBER HERE IS A PLACEHOLDER: calibrate in Practice Tool\n",
-        "# (tracker/PLAN.md, Phase 1). Cut templates into templates/"
+        "# (tracker/docs/ops/DESK-TESTS.md). Cut templates into templates/"
         f"{slug(display)}/ with `python -m deets_tracker clip`.\n",
         "# Remove abilities that aren't skillshots: `champion remove`.\n",
         "\n",

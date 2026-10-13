@@ -3,21 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- Appearance pre-paint: resolve the saved theme (shared deets.theme key,
-         retired-id migration, OS light/dark fallback) before the stylesheet
-         applies, so a dark-mode launch never flashes Lilac. theme.ts owns the
-         same logic and re-applies it on load — keep the RETIRED map in sync.
-         Press is the only skin, so data-skin is fixed above. -->
-    <script>
-      (function () {
-        var R = { fairy: "lilac", glade: "green", hornet: "black-yellow", viper: "black-red" };
-        var dark = false;
-        try { dark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) {}
-        var saved = null;
-        try { saved = localStorage.getItem("deets.theme"); } catch (e) {}
-        document.documentElement.setAttribute("data-theme", saved ? (R[saved] || saved) : (dark ? "black-red" : "lilac"));
-      })();
-    </script>
+    <!-- Appearance pre-paint: resolve the saved theme and skin (the shared
+         deets.theme / deets.skin keys, retired-id migration, the OS light/dark
+         first-launch pair) before the stylesheet applies, so a dark-mode launch
+         never flashes the light look. look-ids.ts holds the same maps. -->
+    <script src="/prepaint.js"></script>
     <link rel="stylesheet" href="/src/styles.css" />
     <title>DeetsLeague Tracker</title>
     <script type="module" src="/src/main.ts" defer></script>
@@ -43,6 +33,18 @@
               <button class="flyout__item" type="button" role="menuitemradio" data-theme="black-red"    data-theme-choice="black-red">Black &amp; Red</button>
             </div>
           </div>
+          <div class="menu__row" data-row="skin">
+            <span class="menu__label">Skin</span>
+            <span class="menu__chev" aria-hidden="true">›</span>
+            <div class="flyout" role="menu" aria-label="Skin">
+              <!-- Vanilla is the base every skin builds on, never a user skin (DeetsMusic
+                   doctrine); a saved "vanilla" still applies. Hints are DeetsMusic's words. -->
+              <button class="flyout__item" type="button" role="menuitemradio" data-skin="press" data-skin-choice="press" title="A print shop: ink on paper, square corners">Press</button>
+              <button class="flyout__item" type="button" role="menuitemradio" data-skin="ocean" data-skin-choice="ocean" title="Cards on rolling waves, with a serif">Ocean</button>
+              <button class="flyout__item" type="button" role="menuitemradio" data-skin="glass" data-skin-choice="glass" title="Frosted panels over a soft glow">Glass</button>
+              <button class="flyout__item" type="button" role="menuitemradio" data-skin="cyber" data-skin-choice="cyber" title="Lightning behind the cards, machined type">Cyber</button>
+            </div>
+          </div>
           <button class="menu__row menu__row--toggle" id="autostart-toggle" type="button" role="menuitemcheckbox" aria-checked="false">
             <span class="menu__label">Launch at startup</span>
             <span class="menu__dot" aria-hidden="true"></span>
@@ -63,6 +65,37 @@
     </header>
 
     <main class="app-body">
+      <!-- Ambient layers (DeetsMusic's markup), BEHIND the panels; each skin opts in to
+           one through its tokens, the rest stay display:none. CSS moves them on the
+           compositor; src/ambient.ts holds them still while the panel is hidden.
+           Ocean: three depth bands, each a heave around a bob around a roll, so the
+           transforms compose; src/ocean.ts paints the bands. The heave, neon, glow and
+           ripples are DeetsMusic's music parts: kept in the markup, inert here. -->
+      <div class="ocean" aria-hidden="true">
+        <div class="ocean__heave ocean__heave--far"><div class="ocean__bob ocean__bob--far"><div class="ocean__train ocean__train--far"><i class="ocean__neon"></i><i class="ocean__neon"></i></div></div></div>
+        <div class="ocean__heave ocean__heave--mid"><div class="ocean__bob ocean__bob--mid"><div class="ocean__train ocean__train--mid"><i class="ocean__neon"></i><i class="ocean__neon"></i></div></div></div>
+        <div class="ocean__heave ocean__heave--near"><div class="ocean__bob ocean__bob--near"><div class="ocean__train ocean__train--near"><i class="ocean__neon"></i><i class="ocean__neon"></i></div></div></div>
+        <div class="ocean__glow"></div>
+        <div class="ocean__ripples"></div>
+      </div>
+      <!-- Aurora (Glass): one <div> per blob, so each drifts on its own transform. -->
+      <div class="aurora" aria-hidden="true">
+        <div class="aurora__blob aurora__blob--1"></div>
+        <div class="aurora__blob aurora__blob--2"></div>
+        <div class="aurora__blob aurora__blob--3"></div>
+      </div>
+      <!-- Storm (Cyber): each strike is a top→bottom wipe. The paths carry no `d`:
+           geometry is a skin token. Position is runtime (src/storm.ts). -->
+      <div class="storm" aria-hidden="true">
+        <div class="storm__strike storm__strike--1"><div class="storm__hold">
+          <svg class="storm__svg" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="storm__bolt"></path></svg>
+        </div></div>
+        <div class="storm__strike storm__strike--2"><div class="storm__hold">
+          <svg class="storm__svg" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="storm__bolt"></path></svg>
+        </div></div>
+      </div>
+
+      <div class="bento">
       <!-- The recorder. One big verb (Record now / Stop) for this game; the
            auto-record switch decides what happens with the next one. -->
       <section class="panel">
@@ -96,9 +129,12 @@
 
       <!-- Practice Tool labelling: the analyzer pins each label to the most
            recent ability press before it. -->
-      <p class="hint">Practice Tool labels: <kbd>Num1</kbd> hit · <kbd>Num2</kbd> miss · <kbd>Num0</kbd> skip</p>
+      <p class="keys">Practice Tool labels: <kbd>Num1</kbd> hit · <kbd>Num2</kbd> miss · <kbd>Num0</kbd> skip</p>
 
+      <!-- The standing state (the last start or capture failed). A failed click is a
+           toast instead (toast.ts): it passes; this line stays until the next success. -->
       <p class="error" id="error" role="status" aria-live="polite" hidden></p>
+      </div>
     </main>
   </body>
 </html>

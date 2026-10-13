@@ -14,9 +14,10 @@ cast. A cast followed by Q's impact sound is a hit.
 - `analyzer/`: Python. Matches each press against short template clips of
   the champion's sounds and writes hits, misses and accuracy per ability.
 
-Nothing reads game memory or the screen. See
-[docs/architecture.md](docs/architecture.md) for the design and session
-format, and [PLAN.md](PLAN.md) for what's next.
+Nothing reads game memory or the screen. Start with
+[docs/HANDOFF.md](docs/HANDOFF.md) (run it, what's open now, the file map).
+The design is [docs/architecture/](docs/architecture/), and the backlog is
+[docs/NEXT.md](docs/NEXT.md).
 
 ## The recorder
 

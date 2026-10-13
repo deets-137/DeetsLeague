@@ -5,13 +5,14 @@
 //!     input.jsonl   one InputEvent per line (input.rs)
 //!     session.json  written at the end; the analyzer's entry point
 //!
-//! Format details live in tracker/docs/architecture.md — keep them in step.
+//! The format is tracker/docs/architecture/SESSION-FORMAT.md. A change here is
+//! a format change: bump `version` and update that doc in the same commit.
 
 use crate::{
     audio::{self, AudioInfo},
     clock,
     input::{self, Hooks, InputEvent},
-    league,
+    league, safe_file,
 };
 use serde::Serialize;
 use std::{
@@ -67,7 +68,7 @@ impl Recording {
         let (tx, rx) = mpsc::channel::<InputEvent>();
         let file = File::create(dir.join("input.jsonl")).map_err(|e| e.to_string())?;
         // Ends when the hooks drop the sender (Hooks::stop).
-        let writer = thread::spawn(move || {
+        let writer = thread::Builder::new().name("session-input-writer".into()).spawn(move || {
             let mut out = BufWriter::new(file);
             let mut n = 0u64;
             for ev in rx {
@@ -77,12 +78,16 @@ impl Recording {
             }
             let _ = out.flush();
             n
-        });
+        })
+        .map_err(|e| e.to_string())?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let audio = {
             let (stop, path) = (stop.clone(), dir.join("audio.wav"));
-            thread::spawn(move || audio::record(pid, &path, stop))
+            thread::Builder::new()
+                .name("session-audio".into())
+                .spawn(move || audio::record(pid, &path, stop))
+                .map_err(|e| e.to_string())?
         };
         let started_100ns = clock::now_100ns();
         let hooks = match Hooks::start(pid, tx) {
@@ -120,7 +125,9 @@ impl Recording {
             label_keys: [("Numpad1", "hit"), ("Numpad2", "miss"), ("Numpad0", "skip")],
         };
         let json = serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("session.json"), json).map_err(|e| e.to_string())?;
+        // session.json is the analyzer's "this session closed cleanly" mark,
+        // so a torn one must be impossible.
+        safe_file::write_atomic(&self.dir.join("session.json"), &json).map_err(|e| e.to_string())?;
         Ok(meta)
     }
 

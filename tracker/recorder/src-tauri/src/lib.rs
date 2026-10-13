@@ -2,7 +2,11 @@ mod audio;
 mod clock;
 mod input;
 mod league;
+mod log;
+mod safe_file;
 mod session;
+
+use log::log;
 
 use serde::{Deserialize, Serialize};
 use session::{Recording, SessionMeta};
@@ -16,7 +20,7 @@ use tauri::{
     image::Image,
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition, State, WindowEvent,
+    AppHandle, Manager, PhysicalPosition, WindowEvent,
 };
 
 /// What survives a restart. `armed` (auto-record) is the user's choice, so a
@@ -31,6 +35,23 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings { armed: true, autostart_seeded: false }
+    }
+}
+
+impl Settings {
+    /// Field by field: one unreadable value resets that field, not the file
+    /// (DeetsMusic's parse_lenient). A whole-file `from_slice(..).unwrap_or_default()`
+    /// would turn auto-record back on after any corruption.
+    fn parse_lenient(bytes: &[u8]) -> Settings {
+        let d = Settings::default();
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            log("[settings] unreadable settings.json; using defaults");
+            return d;
+        };
+        Settings {
+            armed: v.get("armed").and_then(|x| x.as_bool()).unwrap_or(d.armed),
+            autostart_seeded: v.get("autostart_seeded").and_then(|x| x.as_bool()).unwrap_or(d.autostart_seeded),
+        }
     }
 }
 
@@ -56,8 +77,8 @@ impl Tracker {
     fn save(&self) {
         let s = self.settings.lock().unwrap().clone();
         if let Ok(json) = serde_json::to_vec_pretty(&s) {
-            if let Err(e) = std::fs::write(&self.settings_path, json) {
-                eprintln!("[settings] {e}");
+            if let Err(e) = safe_file::write_atomic(&self.settings_path, &json) {
+                log(&format!("[settings] save failed: {e}"));
             }
         }
     }
@@ -91,8 +112,24 @@ struct Status {
     sessions_dir: String,
 }
 
+// ── commands ──────────────────────────────────────────────────────────────
+//
+// A synchronous #[tauri::command] runs on the UI thread, and the panel
+// freezes for as long as it takes (DeetsMusic froze a live release this
+// way). Every command that can reach I/O — a session stop joins threads and
+// writes files, autostart runs reg.exe, status walks the process list — is
+// async and does its work in `blocking`.
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-fn status(t: State<Tracker>) -> Status {
+async fn status(app: AppHandle) -> Result<Status, String> {
+    blocking(move || status_of(&app.state::<Tracker>())).await
+}
+
+fn status_of(t: &Tracker) -> Status {
     let recording = t.rec.lock().unwrap().as_ref().map(|r| Live {
         dir: dir_name(&r.dir),
         pid: r.pid,
@@ -110,35 +147,42 @@ fn status(t: State<Tracker>) -> Status {
 }
 
 #[tauri::command]
-fn set_armed(app: AppHandle, on: bool) -> bool {
-    arm(&app, on);
-    on
+async fn set_armed(app: AppHandle, on: bool) -> Result<bool, String> {
+    blocking(move || {
+        arm(&app, on);
+        on
+    })
+    .await
 }
 
 #[tauri::command]
-fn record_now(app: AppHandle) -> Result<(), String> {
-    record_this_game(&app)
+async fn record_now(app: AppHandle) -> Result<(), String> {
+    blocking(move || record_this_game(&app)).await?
 }
 
 #[tauri::command]
-fn stop_now(app: AppHandle) {
-    stop_this_game(&app);
+async fn stop_now(app: AppHandle) -> Result<(), String> {
+    blocking(move || stop_this_game(&app)).await
 }
 
 #[tauri::command]
-fn open_sessions(t: State<Tracker>) -> Result<(), String> {
-    explore(&t.sessions_dir)
+async fn open_sessions(app: AppHandle) -> Result<(), String> {
+    blocking(move || explore(&app.state::<Tracker>().sessions_dir)).await?
 }
 
 #[tauri::command]
-fn autostart_get() -> bool {
-    autostart_enabled()
+async fn autostart_get() -> Result<bool, String> {
+    blocking(autostart_enabled).await
 }
 
 #[tauri::command]
-fn autostart_set(on: bool) -> Result<bool, String> {
-    autostart_write(on)?;
-    Ok(autostart_enabled())
+async fn autostart_set(on: bool) -> Result<bool, String> {
+    blocking(move || {
+        autostart_write(on)?;
+        log(&format!("[autostart] {} by hand", if on { "on" } else { "off" }));
+        Ok(autostart_enabled())
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -147,9 +191,12 @@ fn panel_hide(app: AppHandle) {
 }
 
 #[tauri::command]
-fn app_quit(app: AppHandle) {
-    finish(&app);
-    app.exit(0);
+async fn app_quit(app: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        finish(&app, "quit");
+        app.exit(0);
+    })
+    .await
 }
 
 // ── sessions ──────────────────────────────────────────────────────────────
@@ -162,27 +209,45 @@ fn explore(path: &std::path::Path) -> Result<(), String> {
     std::process::Command::new("explorer").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn begin(app: &AppHandle, pid: u32) {
+/// `why` goes to the log: "auto" (the watcher) or "hand" (a click).
+fn begin(app: &AppHandle, pid: u32, why: &str) {
     let t = app.state::<Tracker>();
     match Recording::start(&t.sessions_dir, pid) {
         Ok(r) => {
+            log(&format!("[session] start ({why}) pid {pid} → {}", dir_name(&r.dir)));
             *t.rec.lock().unwrap() = Some(r);
             *t.error.lock().unwrap() = None;
         }
-        Err(e) => *t.error.lock().unwrap() = Some(e),
+        Err(e) => {
+            log(&format!("[session] start failed ({why}) pid {pid}: {e}"));
+            *t.error.lock().unwrap() = Some(e);
+        }
     }
     refresh_tray(app);
 }
 
-fn finish(app: &AppHandle) {
+/// `why`: "game exited", "hand", "disarmed", "game replaced", "quit".
+fn finish(app: &AppHandle, why: &str) {
     let t = app.state::<Tracker>();
     let Some(r) = t.rec.lock().unwrap().take() else { return };
     match r.stop() {
         Ok(meta) => {
+            let a = &meta.audio;
+            log(&format!(
+                "[session] stop ({why}) {}: {:.0} s audio, {:.1} s gap-filled, {} inputs{}",
+                meta.dir,
+                a.frames as f64 / a.sample_rate.max(1) as f64,
+                a.gap_frames as f64 / a.sample_rate.max(1) as f64,
+                meta.input.events,
+                a.error.as_deref().map(|e| format!(", audio error: {e}")).unwrap_or_default(),
+            ));
             *t.error.lock().unwrap() = meta.audio.error.clone();
             *t.last.lock().unwrap() = Some(meta);
         }
-        Err(e) => *t.error.lock().unwrap() = Some(e),
+        Err(e) => {
+            log(&format!("[session] stop failed ({why}): {e}"));
+            *t.error.lock().unwrap() = Some(e);
+        }
     }
     refresh_tray(app);
 }
@@ -191,9 +256,10 @@ fn arm(app: &AppHandle, on: bool) {
     let t = app.state::<Tracker>();
     t.settings.lock().unwrap().armed = on;
     t.save();
+    log(&format!("[armed] auto-record {}", if on { "on" } else { "off" }));
     // Disarming mid-game ends the session now, not at game exit.
     if !on {
-        finish(app);
+        finish(app, "disarmed");
     }
     refresh_tray(app);
 }
@@ -206,7 +272,7 @@ fn record_this_game(app: &AppHandle) -> Result<(), String> {
     }
     let pid = league::find_game_pid().ok_or("League isn't running")?;
     *t.skip_pid.lock().unwrap() = None;
-    begin(app, pid);
+    begin(app, pid, "hand");
     let started = t.rec.lock().unwrap().is_some();
     let error = t.error.lock().unwrap().clone();
     match error {
@@ -222,7 +288,7 @@ fn stop_this_game(app: &AppHandle) {
     if pid.is_some() {
         *t.skip_pid.lock().unwrap() = pid;
     }
-    finish(app);
+    finish(app, "hand");
 }
 
 /// Once a second: has the game started, ended, or been replaced?
@@ -236,13 +302,13 @@ fn watch(app: AppHandle) {
         let skipped = *t.skip_pid.lock().unwrap();
         match (pid, current) {
             (Some(p), Some(c)) if p != c => {
-                finish(&app);
+                finish(&app, "game replaced");
                 if t.armed() {
-                    begin(&app, p);
+                    begin(&app, p, "auto");
                 }
             }
-            (Some(p), None) if t.armed() && skipped != Some(p) => begin(&app, p),
-            (None, Some(_)) => finish(&app),
+            (Some(p), None) if t.armed() && skipped != Some(p) => begin(&app, p, "auto"),
+            (None, Some(_)) => finish(&app, "game exited"),
             _ => {}
         }
         if pid.is_none() {
@@ -361,7 +427,7 @@ fn refresh_tray(app: &AppHandle) {
         Ok(m) => {
             tray.set_menu(Some(m)).ok();
         }
-        Err(e) => eprintln!("[tray] {e}"),
+        Err(e) => log(&format!("[tray] menu build failed: {e}")),
     }
 }
 
@@ -370,7 +436,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "record" => {
             if let Err(e) = record_this_game(app) {
-                eprintln!("[record] {e}");
+                log(&format!("[record] {e}"));
             }
         }
         "stop" => stop_this_game(app),
@@ -385,7 +451,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         "open" => show_panel(app, None),
         "quit" => {
-            finish(app);
+            finish(app, "quit");
             app.exit(0);
         }
         _ => {}
@@ -447,10 +513,11 @@ pub fn run() {
             std::fs::create_dir_all(&sessions_dir).ok();
             let data = app.path().app_data_dir().expect("app data dir");
             std::fs::create_dir_all(&data).ok();
+            log::init(data.clone());
+            log(&format!("[start] DeetsLeague Tracker {}", app.package_info().version));
             let settings_path = data.join("settings.json");
-            let settings: Settings = std::fs::read(&settings_path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
+            let settings = std::fs::read(&settings_path)
+                .map(|b| Settings::parse_lenient(&b))
                 .unwrap_or_default();
             app.manage(Tracker {
                 settings_path,
@@ -469,8 +536,9 @@ pub fn run() {
                 let t = app.state::<Tracker>();
                 let seeded = t.settings.lock().unwrap().autostart_seeded;
                 if !seeded {
-                    if let Err(e) = autostart_write(true) {
-                        eprintln!("[autostart] {e}");
+                    match autostart_write(true) {
+                        Ok(()) => log("[autostart] on (first installed run)"),
+                        Err(e) => log(&format!("[autostart] first-run enrol failed: {e}")),
                     }
                     t.settings.lock().unwrap().autostart_seeded = true;
                     t.save();
@@ -484,7 +552,12 @@ pub fn run() {
                 .icon(app.state::<Icons>().idle.clone())
                 .tooltip("DeetsLeague Tracker")
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, ev| on_menu(app, ev.id().as_ref()))
+                // Menu events arrive on the UI thread; Stop and Quit join threads
+                // and write files, so every item runs on the blocking pool.
+                .on_menu_event(|app, ev| {
+                    let (app, id) = (app.clone(), ev.id().as_ref().to_string());
+                    tauri::async_runtime::spawn_blocking(move || on_menu(&app, &id));
+                })
                 .on_tray_icon_event(|tray, ev| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
@@ -500,7 +573,7 @@ pub fn run() {
             refresh_tray(app.handle());
 
             let handle = app.handle().clone();
-            thread::spawn(move || watch(handle));
+            thread::Builder::new().name("game-watch".into()).spawn(move || watch(handle))?;
 
             #[cfg(debug_assertions)]
             if std::env::var_os("DEETS_NO_DEVTOOLS").is_none() {
@@ -538,7 +611,7 @@ pub fn run() {
         .run(|app, event| {
             // A session must close cleanly or its WAV header and session.json are never written.
             if let tauri::RunEvent::Exit = event {
-                finish(app);
+                finish(app, "quit");
             }
         });
 }

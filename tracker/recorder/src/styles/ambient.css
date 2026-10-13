@@ -1,0 +1,201 @@
+/* Ambient layers: DeetsMusic src/styles.css §Ocean layer, §Aurora layer, §Storm layer,
+   copied verbatim 2026-10-13. Re-port by copying the sections again; do not edit here.
+   The Ocean heave / neon / glow / ripple rules are inert without their music driver. */
+/* ── Ocean layer (the sea behind the cards) ─────────────────── */
+/* Inert unless a skin opts in (--ocean-display; Ocean). src/ocean.ts paints each depth
+   band once (in a worker) at the sea's height and sets it as a plain background, with
+   its tile width as --tw. After that nothing is painted again: the boxes only move
+   (transform) and fade (opacity), so the compositor carries every frame. No masks: a
+   masked box costs a second surface on every frame (the old swell measured about
+   double). Paint order, back to front: the water (--ocean-deep), the far band, the
+   middle band, the near band (each with its neon crests on top), the glow from the
+   deep, the ripples. Each band's wave
+   bodies are opaque water, so a nearer swell hides the water behind it. */
+.ocean {
+  display: var(--ocean-display, none);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--ocean-deep);
+  --ocean-breath: 0;              /* −1…1, from the music (ocean.ts); 0 = calm */
+  /* 0…1: Settings › Album light (skin-settings.ts sets --ocean-light, 0–100, on <html>).
+     0 is the plain sea; it lights the crests in neon and raises the glow from the deep. */
+  --ocean-lit: calc(var(--ocean-light, 0) / 100);
+}
+/* The heave: each band rises with the music, the near one most (--ocean-breath). */
+.ocean__heave {
+  position: absolute;
+  inset: 0;
+  transform: translateY(calc(var(--ocean-breath) * var(--heave) * -1));
+  /* stepped at --ambient-fps: re-aimed every 300 ms, a smooth transition never ends and keeps
+     the window compositing at the display rate. ocean.ts writes the stepped copy of the ease
+     (stepped-ease.ts); the smooth one is the fallback. Also the neon and the glow below. */
+  transition: transform var(--ocean-breath-dur) var(--ocean-breath-ease-stepped, var(--ocean-breath-ease));
+}
+.ocean__heave--far  { --heave: var(--ocean-heave-far); }
+.ocean__heave--mid  { --heave: var(--ocean-heave-mid); }
+.ocean__heave--near { --heave: var(--ocean-heave-near); }
+.ocean__bob {
+  position: absolute;
+  inset: 0;
+  /* stepped at --ambient-fps; 5 keyframe segments (the ease lives in the sine-sampled
+     keyframes, since steps() replaces the easing) */
+  animation: ocean-bob calc(var(--bob-s) * 1s) steps(round(var(--bob-s) * var(--ambient-fps) / 5)) infinite alternate;
+  will-change: transform;
+}
+/* The bands bob against each other, so the sea breathes rather than pumps. */
+.ocean__bob--far  { --bob-s: var(--ocean-bob-far);  --bob-amp: var(--ocean-bob-amp-far); }
+.ocean__bob--mid  { --bob-s: var(--ocean-bob-mid);  --bob-amp: var(--ocean-bob-amp-mid); }
+.ocean__bob--near { --bob-s: var(--ocean-bob-near); --bob-amp: var(--ocean-bob-amp-near); }
+/* A band: one tile wider than the body, rolling right by one tile per loop. Its picture
+   is the sea's full height (ocean.ts repaints it when the height changes). */
+.ocean__train {
+  position: absolute;
+  left: calc(-1 * var(--tw, 0px));
+  top: 0;
+  width: calc(100% + var(--tw, 0px));
+  height: 100%;
+  background-repeat: repeat-x;
+  --roll-dist: var(--tw, 0px);
+  animation: ocean-roll calc(var(--roll-s) * 1s) steps(round(var(--roll-s) * var(--ambient-fps))) infinite;
+  will-change: transform;
+  opacity: 0;
+  transition: opacity var(--ocean-glow-fade) var(--ocean-breath-ease);
+}
+.ocean__train[data-on] { opacity: 1; }
+.ocean__train--far  { --roll-s: var(--ocean-roll-far); }
+.ocean__train--mid  { --roll-s: var(--ocean-roll-mid); }
+.ocean__train--near { --roll-s: var(--ocean-roll-near); }
+/* The album light: the band's crest lines in the album's color, with a bloom (ocean.ts paints
+   them only while Album light is above 0). Two per band: the new album's lines fade in on one
+   while the old one fades out. Each is its own layer (will-change), so a fade never re-rasters
+   the band; it rolls with the band because it sits inside it. It brightens with the heave. */
+.ocean__neon {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat-x;
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity var(--ocean-breath-dur) var(--ocean-breath-ease-stepped, var(--ocean-breath-ease));
+}
+.ocean__neon[data-on] { opacity: calc(var(--ocean-lit) * (1 + var(--ocean-breath) * var(--ocean-neon-pulse))); }
+/* The album's color, glowing up from the deep (ocean.ts sets --ocean-glow-color on .ocean;
+   transparent with no album). It swells a little with the music. The color crossfades as
+   a registered property, which repaints this one box while it fades (once per album). */
+@property --ocean-glow-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+.ocean__glow {
+  position: absolute;
+  inset: 0;
+  /* Album light raises it: stronger (--ocean-glow → --ocean-light-glow) and taller */
+  background: radial-gradient(ellipse 80% calc(60% + var(--ocean-light-reach) * var(--ocean-lit)) at 50% 115%,
+                              var(--ocean-glow-color), transparent 75%);
+  opacity: calc((var(--ocean-glow) + (var(--ocean-light-glow) - var(--ocean-glow)) * var(--ocean-lit))
+                * (1 + var(--ocean-breath) * 0.5));
+  transition: --ocean-glow-color var(--ocean-glow-fade) var(--ocean-breath-ease),
+              opacity var(--ocean-breath-dur) var(--ocean-breath-ease-stepped, var(--ocean-breath-ease));
+}
+/* A ripple: two flattened rings on the water from the point of a play or a drop
+   (ocean.ts adds and removes them), in the crest ink. */
+.ocean__ripple {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--ocean-ripple-size);
+  height: calc(var(--ocean-ripple-size) * var(--ocean-ripple-flat));
+  margin: calc(var(--ocean-ripple-size) * var(--ocean-ripple-flat) / -2) 0 0 calc(var(--ocean-ripple-size) / -2);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, transparent 86%, var(--ocean-swell-ink) 94%, transparent);
+  opacity: 0;
+  animation: ocean-ripple var(--ocean-ripple-dur) var(--ocean-ripple-ease) var(--delay, 0s) forwards;
+  will-change: transform, opacity;
+}
+
+/* ── Aurora layer (drifting blobs behind the cards) ─────────── */
+/* Inert unless a skin opts in (--aurora-display; Glass). The blob gradients and
+   drift vectors are skin tokens. Each blob is oversized by --aurora-slack on every
+   side so the drift never drags a gradient's cut edge into view. transform only —
+   the compositor moves it (the old background-position drift repainted the whole
+   body, and every frost above it, on every frame). */
+.aurora {
+  display: var(--aurora-display, none);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.aurora__blob {
+  position: absolute;
+  inset: calc(-1 * var(--aurora-slack));
+  background-repeat: no-repeat;
+  /* stepped at --ambient-fps; 10 sine-sampled keyframe segments per loop */
+  animation: var(--aurora-drift) var(--aurora-dur) steps(round(var(--aurora-dur) * var(--ambient-fps) / 10 / 1s)) infinite;
+  will-change: transform;
+}
+.aurora__blob--1 { background-image: var(--aurora-1); --drift-x: var(--aurora-drift-1-x); --drift-y: var(--aurora-drift-1-y); }
+.aurora__blob--2 { background-image: var(--aurora-2); --drift-x: var(--aurora-drift-2-x); --drift-y: var(--aurora-drift-2-y); }
+.aurora__blob--3 { background-image: var(--aurora-3); --drift-x: var(--aurora-drift-3-x); --drift-y: var(--aurora-drift-3-y); }
+
+
+/* ── Storm layer (decorative strokes behind the cards) ──────── */
+/* Inert unless a skin opts in (--storm-display; Cyber). Everything
+   here reads tokens: geometry via CSS `d:` (--storm-path-*), ink/glow
+   from theme roles, per-bolt timing from --storm-cycle-*. The viewBox is
+   0..100 both axes with preserveAspectRatio="none" — bolts are authored
+   around x=0 and positioned by --storm-x (user units ≈ % of width; CSS px
+   on an SVG transform are user units), which src/storm.ts re-rolls per
+   strike along with a --storm-flip mirror. non-scaling-stroke keeps the
+   stroke width in real px despite the stretched viewBox.
+   Motion is a WIPE, not a stroke draw: the bolt (glow included) is painted once;
+   the strike box slides down from above and clips it, the hold box counter-slides
+   by the same amount so the bolt stays still. Both run the same cycle, so they stay
+   locked. transform + opacity only → no per-frame paint (a dashoffset draw under a
+   drop-shadow re-rendered the glow every frame). */
+.storm {
+  display: var(--storm-display);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.bento { position: relative; z-index: 1; }  /* cards ride above the ambient layers */
+.storm__strike,
+.storm__hold {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.storm__strike {
+  overflow: hidden;
+  opacity: 0;                   /* dark unless the animation says otherwise */
+  animation: storm-strike var(--strike-cycle) var(--strike-steps) infinite;
+}
+.storm__hold { animation: storm-hold var(--strike-cycle) var(--strike-steps) infinite; }
+/* Stepped at --ambient-fps across the wipe (the 0→60% keyframe segment). Strike and
+   hold share the count, so the clip and the counter-slide stay locked. */
+.storm__strike { --strike-steps: steps(round(var(--strike-cycle) * 0.6 * var(--ambient-fps) / 1s)); }
+.storm__strike--1 { --strike-cycle: var(--storm-cycle-1); --strike-path: var(--storm-path-1); --storm-x: 30px; } /* raw: user units of the stretched viewBox (≈ % of the width) */
+.storm__strike--2 { --strike-cycle: var(--storm-cycle-2); --strike-path: var(--storm-path-2); --storm-x: 70px; } /* raw: the same */
+.storm__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.storm__bolt {
+  d: var(--strike-path);
+  fill: none;
+  stroke: var(--storm-ink);
+  stroke-width: var(--storm-w);
+  stroke-linejoin: miter;       /* sharp elbows — it's lightning */
+  vector-effect: non-scaling-stroke;
+  filter: var(--storm-glow);
+  transform: translateX(var(--storm-x, 50px)) scaleX(var(--storm-flip, 1)); /* raw: the fallback is in the viewBox's user units */
+}

@@ -1,4 +1,11 @@
 import { applyTheme, initTheme, type ThemeName } from "./theme";
+import { applySkin, initSkin, type SkinName } from "./skin";
+import { initSkinSettings } from "./skin-settings";
+import { initAmbient, pauseNow } from "./ambient";
+import { initOcean } from "./ocean";
+import { initStorm } from "./storm";
+import { initHints } from "./hint";
+import { toast } from "./toast";
 import {
   appQuit,
   autostartGet,
@@ -69,7 +76,15 @@ function render(s: Status): void {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  // Appearance first (the pre-paint already set both attributes; these persist and mark
+  // the menus), then the layers that read the skin, then the hover hints over the page.
   initTheme();
+  initSkin();
+  initSkinSettings();
+  initAmbient();
+  initOcean();
+  initStorm();
+  initHints();
 
   const refresh = () =>
     status()
@@ -79,25 +94,32 @@ window.addEventListener("DOMContentLoaded", () => {
         $("error").textContent = String(e);
       });
 
+  // A failed click is a toast: it passes. The error line is for standing state only.
+  const failed = (what: string, e: unknown) => toast({ kind: "error", text: `${what}: ${String(e)}` });
+
   $("armed").addEventListener("click", async () => {
     const on = $("armed").getAttribute("aria-pressed") !== "true";
-    await setArmed(on);
+    try {
+      await setArmed(on);
+    } catch (e) {
+      failed("Couldn't change auto-record", e);
+    }
     void refresh();
   });
   $("primary").addEventListener("click", async () => {
     const btn = $("primary");
+    const stopping = btn.dataset.action === "stop";
     btn.classList.add("is-busy");
     try {
-      await (btn.dataset.action === "stop" ? stopNow() : recordNow());
+      await (stopping ? stopNow() : recordNow());
     } catch (e) {
-      $("error").hidden = false;
-      $("error").textContent = String(e);
+      failed(stopping ? "Couldn't stop recording" : "Couldn't start recording", e);
     } finally {
       btn.classList.remove("is-busy");
       void refresh();
     }
   });
-  $("open-sessions").addEventListener("click", () => void openSessions());
+  $("open-sessions").addEventListener("click", () => void openSessions().catch((e) => failed("Couldn't open the sessions folder", e)));
 
   // ── Launch at startup (toggle row; the HKCU Run key is the source of truth) ──
   const autostartToggle = $("autostart-toggle");
@@ -108,13 +130,18 @@ window.addEventListener("DOMContentLoaded", () => {
     try {
       autostartToggle.setAttribute("aria-checked", String(await autostartSet(next)));
     } catch (err) {
-      $("error").hidden = false;
-      $("error").textContent = String(err);
+      failed("Couldn't change Launch at startup", err);
     }
   });
 
   // ── chrome ──
-  $("tl-close").addEventListener("click", () => void panelHide());
+  // Hiding from the panel itself pauses the loops at once (ambient.ts would also see it,
+  // one IPC round trip later).
+  const hide = () => {
+    pauseNow();
+    void panelHide();
+  };
+  $("tl-close").addEventListener("click", hide);
   $("quit").addEventListener("click", () => void appQuit());
 
   // Settings menu: click to toggle, click-away / Escape to close.
@@ -135,7 +162,7 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!menu.hidden) closeMenu();
-      else void panelHide();
+      else hide();
     }
   });
   document.querySelectorAll<HTMLElement>("[data-theme-choice]").forEach((el) => {
@@ -144,11 +171,18 @@ window.addEventListener("DOMContentLoaded", () => {
       closeMenu();
     });
   });
+  document.querySelectorAll<HTMLElement>("[data-skin-choice]").forEach((el) => {
+    el.addEventListener("click", () => {
+      applySkin(el.dataset.skinChoice as SkinName);
+      closeMenu();
+    });
+  });
 
-  // The panel is small and mostly hidden; polling once a second is cheaper
-  // to reason about than an event channel, and status() is a few locks.
+  // The panel is small and mostly hidden; polling once a second is cheaper to reason about
+  // than an event channel, and status() is a few locks. Not while hidden: WebView2 reports
+  // a hidden window as "visible", so ambient.ts's pause flag is the real answer.
   void refresh();
   window.setInterval(() => {
-    if (document.visibilityState === "visible") void refresh();
+    if (document.documentElement.dataset.ambient !== "paused") void refresh();
   }, 1000);
 });

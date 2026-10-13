@@ -166,7 +166,7 @@ impl Hooks {
         GAME_PID.store(game_pid, Ordering::Relaxed);
 
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
-        let join = thread::spawn(move || unsafe {
+        let join = thread::Builder::new().name("input-hooks".into()).spawn(move || unsafe {
             let hmod = GetModuleHandleW(None).map(|m| HINSTANCE(m.0)).ok();
             let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), hmod, 0);
             let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hmod, 0);
@@ -186,7 +186,8 @@ impl Hooks {
             }
             let _ = UnhookWindowsHookEx(kb);
             let _ = UnhookWindowsHookEx(ms);
-        });
+        })
+        .map_err(|e| e.to_string())?;
         let thread_id = ready_rx.recv().map_err(|_| "input hook thread died".to_string())??;
         Ok(Hooks { thread_id, join: Some(join) })
     }

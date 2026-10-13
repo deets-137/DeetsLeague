@@ -1,0 +1,11 @@
+/* ============================================================
+   The tracker's own skin tokens. skin.css is DeetsMusic's, kept
+   byte-identical so a re-port is a copy; anything the tracker adds
+   lives here instead, in the same base block. A skin that wants a
+   different value overrides it below, as skin.css does.
+   ============================================================ */
+
+[data-skin] {
+  --status-dot:  8px;    /* recording / waiting / off indicator */
+  --row-label-w: 72px;   /* "Game" / "Inputs" fact gutter */
+}

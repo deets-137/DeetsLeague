@@ -1,15 +1,21 @@
 /* ============================================================
    App styles. Tokens first (palette → themes → skin), then the
    panel's own rules. Rules reference ONLY semantic tokens —
-   never a raw hex or hardcoded px / font name. Chrome rules are
-   DeetsMusic's (titlebar, settings menu, flyout, lights), trimmed
-   to what a tray panel uses, via DeetsRGB; the fact rows below
-   are the tracker's own.
+   never a raw hex or hardcoded px / font name.
+
+   The token sheets, fonts, ambient layers and panel primitive are
+   DeetsMusic's, copied whole (docs/architecture/UI.md): re-port them
+   as files. Chrome rules (titlebar, settings menu, flyout, lights)
+   are DeetsMusic's trimmed to a tray panel, via DeetsRGB. The
+   status, fact and button rows below are the tracker's own.
    ============================================================ */
 @import "./styles/fonts.css";
 @import "./styles/palette.css";
 @import "./styles/themes.css";
 @import "./styles/skin.css";
+@import "./styles/tracker-skin.css";
+@import "./styles/ambient.css";
+@import "./styles/panel.css";
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -172,34 +178,47 @@ body {
   stroke-linejoin: round;
 }
 
-/* ── Body ───────────────────────────────────────────────────── */
+/* ── Body / content region (DeetsMusic's, verbatim) ─────────── */
 .app-body {
   flex: 1 1 auto;
   min-height: 0;
+  padding: var(--panel-gap);
+  overflow: hidden;             /* the columns scroll, not the whole body */
+  position: relative;           /* anchors the ocean + storm layers */
+
+  /* Canvas pattern behind the cards (Press halftone / Cyber grid). A skin
+     whose canvas MOVES paints it on an ambient layer instead and sets
+     --app-canvas-bg: none (Glass → .aurora). Vanilla paints nothing. */
+  background-image:  var(--app-canvas-bg);
+  background-size:   var(--canvas-bg-size);
+  background-repeat: var(--canvas-bg-repeat);
+}
+
+/* Canvas dim (skin.css --canvas-dim; Glass › Dim canvas). The last child of .app-body at
+   z-index 0, so it paints over the ambient layers (also z 0, earlier) and under the bento
+   (z 1). Static: it never repaints on its own. */
+.app-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / var(--canvas-dim)); /* raw: the scrim is black by definition; --canvas-dim is the amount, the only choice */
+}
+
+/* ── The tracker's stack of panels ──────────────────────────────
+   DeetsMusic's .bento is a grid of cards; the tray panel is one column. It keeps the name
+   so ambient.css's `.bento { z-index: 1 }` lifts it over the ambient layers. */
+.bento {
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--panel-gap);
-  padding: var(--panel-gap);
-  overflow: hidden;
-  position: relative;
-  background-image:  var(--canvas-bg);
-  background-size:   var(--canvas-bg-size);
-  background-repeat: var(--canvas-bg-repeat);
-  animation:         var(--canvas-anim);
 }
-
-/* ── Panel primitive (DeetsMusic card: skin owns fill, edge, plate) ── */
-.panel {
-  background: var(--panel);
-  border: var(--panel-border-width) solid var(--panel-border);
-  border-radius: var(--panel-radius);
-  box-shadow: var(--shadow-card);
-  padding: var(--panel-pad);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.panel__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+/* panel.css is a card primitive: its head carries a margin and the body no gap. The
+   tracker's panels are short stacks, so they space their rows evenly instead. */
+.bento .panel { gap: var(--space-2); }
+.bento .panel__head { margin-bottom: 0; gap: var(--space-2); }
 .panel__title {
   font-family: var(--font-title);
   font-size: var(--fs-title);
@@ -222,8 +241,9 @@ body {
 .facts dt { font-size: var(--fs-subtext); color: var(--subtext); text-transform: uppercase; letter-spacing: 0.04em; }
 .facts dd { font-size: var(--fs-subtext); color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.hint { font-size: var(--fs-subtext); color: var(--subtext); }
-.hint kbd { font-family: var(--font-body); color: var(--text); }
+/* the label-key line (not .hint: that is hint.css's hover box) */
+.keys { font-size: var(--fs-subtext); color: var(--subtext); }
+.keys kbd { font-family: var(--font-body); color: var(--text); }
 
 /* ── Buttons ────────────────────────────────────────────────── */
 .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
@@ -261,4 +281,22 @@ body {
   border-radius: var(--radius-control);
 }
 .error[hidden] { display: none; }
+
+/* ── Ambient pause (src/ambient.ts; DeetsMusic's rules, music parts dropped) ──
+   While the panel cannot be seen, or with "Animate backgrounds" off, the endless
+   decorative loops hold still. play-state keeps each loop's position, so they resume in
+   place. The panel is hidden nearly all the time, often with League running: this is what
+   keeps the tracker off the GPU. */
+:root[data-ambient="paused"] :is(.ocean__bob, .ocean__train, .aurora__blob, .storm__strike, .storm__hold),
+:root[data-bg-motion="off"] :is(.ocean__bob, .ocean__train, .aurora__blob) {
+  animation-play-state: paused;
+}
+/* Off hides the storm, as reduced motion does: a frozen half-drawn bolt reads as a bug. */
+:root[data-bg-motion="off"] .storm { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ocean__bob, .ocean__train, .aurora__blob { animation: none; }
+  .storm { display: none; }
+  .status__dot { animation: none; }
+}
 
