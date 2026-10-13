@@ -69,9 +69,10 @@ Python 3.11+, numpy + scipy. `python -m deets_tracker` from `analyzer/`.
 | `session.py` | loads a session; converts every timestamp to seconds into `audio.wav` |
 | `features.py` | log-mel (64 bands, 5 ms hop, power floored at ~−70 dB), computed per window, never per game |
 | `detect.py` | `Template`, normalized cross-correlation scan, `best()` onset search |
-| `champion.py` | loads `champions/<slug>.toml` and its `templates/<slug>/*.wav` |
+| `champion.py` | loads `champions/<slug>.toml` (validated) and its `templates/<slug>/*.wav` for analysis |
+| `config.py` | create / edit / validate configs: line-level edits that keep comments, written (LF) only if the result validates. Ability keys must be ones the recorder logs; a shared key needs `recast_of` |
 | `analyze.py` | press → cast → dedupe → hit; label pinning and agreement |
-| `cli.py` | `sessions`, `events`, `clip`, `analyze` |
+| `cli.py` | `sessions`, `events`, `clip`, `analyze`, `champion new/set/add/remove/check` |
 
 Results per press: `hit`, `miss`, `unknown` (no hit template), `no_cast`
 (no cast sound, so cooldown, mana or cancel; never a miss) or `duplicate`

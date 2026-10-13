@@ -1,16 +1,14 @@
-"""Per-champion config: champions/<name>.toml. The format is documented at the
-top of champions/ornn.toml."""
+"""Per-champion config: champions/<name>.toml, loaded with its templates for
+analysis. The format is documented at the top of champions/ornn.toml;
+creating, editing and checking configs lives in config.py."""
 
 from __future__ import annotations
 
 import sys
-import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
 
+from . import config
 from .detect import Template
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 @dataclass
@@ -38,12 +36,13 @@ def _ms(pair) -> tuple[float, float]:
     return (pair[0] / 1000.0, pair[1] / 1000.0)
 
 
-def load(slug: str, sr: int) -> Champion:
-    path = ROOT / "champions" / f"{slug.lower()}.toml"
-    if not path.is_file():
-        raise SystemExit(f"no champion config at {path}")
-    cfg = tomllib.loads(path.read_text(encoding="utf-8"))
-    tdir = ROOT / "templates" / slug.lower()
+def load(name: str, sr: int) -> Champion:
+    path, text = config.read(name)
+    cfg = config.parse(text, path.name)
+    errs = config.validate(cfg)
+    if errs:
+        raise SystemExit(f"{path.name} is invalid (see `champion check {name}`):\n  " + "\n  ".join(errs))
+    tdir = config.TEMPLATES / config.slug(name)
     missing: list[str] = []
 
     def templates(names: list[str]) -> list[Template]:

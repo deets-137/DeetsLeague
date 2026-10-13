@@ -16,6 +16,8 @@ The scaffold has never heard a real game. First session goals:
 - [ ] Label ~50 Q casts at the target dummy (Numpad1/2), then tune
       `cast_window_ms`, `hit_window_ms` and thresholds in `champions/ornn.toml`
       until `analyze` agrees with the labels.
+- [ ] `champion tune <name>`: search windows and thresholds against labelled
+      sessions and suggest (or write) the best. Build once real labels exist.
 - [ ] Answer the open questions: does Q on a minion sound like Q on a
       champion? Is E into terrain/pillar separable from E into a champion?
       Is the R1 elemental audible when far off-screen?

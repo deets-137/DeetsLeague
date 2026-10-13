@@ -59,6 +59,22 @@ python -m deets_tracker clip --at 12.34 --len 0.3 --out templates/ornn/q_cast.wa
 python -m deets_tracker analyze --champion ornn    # → <session>/analysis.json
 ```
 
+### Champion configs
+
+Each champion is `analyzer/champions/<name>.toml`: which abilities to
+track, their keys, timing windows and sound clips. Edit by hand or from the
+CLI. CLI edits keep the file's comments and are validated before saving, so
+a bad value is refused rather than written.
+
+```
+python -m deets_tracker champion new kaisa --display "Kai'Sa"   # Q W E R placeholders
+python -m deets_tracker champion set ornn Q.hit_window_ms 100 900
+python -m deets_tracker champion set ornn hit_threshold 0.5
+python -m deets_tracker champion add ornn R2 --key R --recast-of R1
+python -m deets_tracker champion remove kaisa W
+python -m deets_tracker champion check                         # all configs; missing clips
+```
+
 Needs Python 3.11+ with numpy and scipy. Templates are cut from your own
 recordings and never committed ([templates/README.md](analyzer/templates/README.md)).
 
