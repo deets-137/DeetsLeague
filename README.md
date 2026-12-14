@@ -1,11 +1,17 @@
 # DeetsLeague
 
-**Status:** live at `api.deets.solutions` · **Platform:** Cloudflare Worker + D1 + KV
+**Status:** archived (2026-12-14) · **Platform:** Cloudflare Worker + D1 + KV
 
-Cloudflare Worker behind the League tab on [deets.solutions](https://deets.solutions)
+> **Retired.** The League page and this worker were taken down on 2026-12-14: the worker,
+> its D1 and its KV are deleted, and `api.deets.solutions` no longer answers. The code is
+> kept here as it was. The `tracker/` project below was archived with it, as a scaffold
+> that had not recorded a real game. Why and how it ended:
+> [DeetsSolutions/docs/archive/league.md](https://github.com/deets-137/DeetsSolutions/blob/master/docs/archive/league.md).
+
+Cloudflare Worker that was behind the League tab on [deets.solutions](https://deets.solutions)
 — sibling to [DeetsSolutions](https://github.com/deets-137/DeetsSolutions) (the site) and
 [DeetsOTD](https://github.com/deets-137/DeetsOTD) (the journal generators). Design doc:
-[DeetsSolutions/docs/league.md](https://github.com/deets-137/DeetsSolutions/blob/master/docs/league.md).
+[DeetsSolutions/docs/archive/league.md](https://github.com/deets-137/DeetsSolutions/blob/master/docs/archive/league.md).
 
 It proxies the Riot API (the key never reaches the browser), stores trimmed
 match rows in D1, caches profile snapshots and timelines in KV, and a cron
